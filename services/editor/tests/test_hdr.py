@@ -50,26 +50,35 @@ def test_hlg_and_pq_are_tone_mapped_and_sdr_is_left_alone(tmp_path: Path) -> Non
 
 
 @needs_ffmpeg
-def test_color_endpoints_save_and_preview(client, project) -> None:
-    clip(project["media"] / "talking.mp4", "bt2020", "arib-std-b67", "bt2020nc")
-    assert client.put("/edits/demo", json={"inputs": {"talking": str(project["media"] / "talking.mp4")}}).status_code == 200
-    info = client.get("/edits/demo/color").json()
-    assert info["hdr"] is True and info["color"] == color.DEFAULTS and set(info["presets"]) == {"natural", "cinematic"} and info["durationS"] == pytest.approx(2, abs=0.1)
+def test_colour_is_per_file_and_marks_edits_using_the_file_stale(client, project) -> None:
+    media = project["media"]
+    cam = clip(media / "talking.mp4", "bt2020", "arib-std-b67", "bt2020nc")
+    other = clip(media / "screen.mp4", "bt709", "bt709", "bt709")
+    # Before any edit exists: describe and preview by path.
+    info = client.get("/media/color", params={"path": str(cam)}).json()
+    assert info["hdr"] is True and info["color"] == color.DEFAULTS and set(info["presets"]) == {"natural", "cinematic"}
+    assert info["durationS"] == pytest.approx(2, abs=0.1)
+    assert client.get("/media/color", params={"path": "/etc/passwd"}).status_code == 400
 
-    saved = client.put("/edits/demo/color", json={"color": {"saturation": 0.8, "peak": 9999}}).json()
+    assert client.put("/edits/demo", json={"inputs": {"talking": str(cam)}}).status_code == 200
+    assert client.put("/edits/other", json={"inputs": {"talking": str(other)}}).status_code == 200
+    saved = client.put("/media/color", json={"path": str(cam), "color": {"saturation": 0.8, "peak": 9999}}).json()
     assert saved["color"]["saturation"] == 0.8 and saved["color"]["peak"] == 400
-    st = client.get("/edits/demo").json()
-    assert st["revs"]["color"] == 1
-    client.put("/edits/demo/color", json={"color": {"saturation": 0.8, "peak": 400}})
+    assert client.get("/edits/demo").json()["revs"]["color"] == 1
+    assert client.get("/edits/other").json()["revs"].get("color", 0) == 0, "an edit not using the file stays fresh"
+    client.put("/media/color", json={"path": str(cam), "color": {"saturation": 0.8, "peak": 400}})
     assert client.get("/edits/demo").json()["revs"]["color"] == 1, "an unchanged grade must not mark renders stale"
+    assert client.get("/media/color", params={"path": str(other)}).json()["color"] == color.DEFAULTS
 
-    # Changing the other settings keeps the grade.
-    client.put("/edits/demo", json={"settings": {"layout": "full", "font": "Bebas Neue"}})
-    st = client.get("/edits/demo").json()
-    assert st["settings"]["color"]["saturation"] == 0.8 and st["settings"]["font"] == "Bebas Neue"
+    import server.steps as steps
+    assert steps.camera_color.stored(cam)["saturation"] == 0.8
 
     for query in ({"at": 1}, {"at": 99, "auto": "true"}, {"at": 0.5, "color": json.dumps(color.PRESETS["cinematic"])}):
-        r = client.get("/edits/demo/color/preview", params=query)
+        r = client.get("/media/color/preview", params={"path": str(cam), **query})
         assert r.status_code == 200, r.text
         assert r.headers["content-type"] == "image/jpeg" and r.content[:2] == b"\xff\xd8"
-    assert client.get("/edits/demo/color/preview", params={"color": "{"}).status_code == 400
+    assert client.get("/media/color/preview", params={"path": str(cam), "color": "{"}).status_code == 400
+
+    # Other settings and fonts are unaffected.
+    client.put("/edits/demo", json={"settings": {"layout": "full", "font": "Bebas Neue"}})
+    assert client.get("/edits/demo").json()["settings"]["font"] == "Bebas Neue"

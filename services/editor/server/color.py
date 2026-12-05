@@ -1,4 +1,7 @@
-"""Camera colour settings and before/after preview frames for the editor UI.
+"""Per-file colour grades and before/after preview frames for the editor UI.
+
+A grade belongs to a media file (the camera recording, each b-roll clip), not to an edit: it is stored by the file's
+resolved path in `<data>/colors.json`, can be set before any edit exists, and every edit using the file renders it.
 
 The filter maths lives in the engine (`engine/pipeline/vcut/color.py`) so a preview frame goes through exactly the same
 chain as the cut. That module is stdlib-only and loaded by path, so the API never imports the heavy engine package.
@@ -7,13 +10,53 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import json
 import subprocess
+import threading
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from . import config
+from .workspace import atomic_write
+
 
 PREVIEW_WIDTH = 960
+_store_lock = threading.Lock()
+
+
+def _store_file() -> Path:
+    return config.settings.data / "colors.json"
+
+
+def _store() -> dict[str, dict]:
+    path = _store_file()
+    try:
+        return json.loads(path.read_text()) if path.exists() else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def key(path: Path | str) -> str:
+    return str(Path(path).resolve())
+
+
+def stored(path: Path | str | None) -> dict | None:
+    """The saved grade for a file, or None (the automatic conversion only)."""
+    return _store().get(key(path)) if path else None
+
+
+def save(path: Path | str, color: object) -> tuple[dict, bool]:
+    """Store a file's grade; returns it normalized and whether it changed."""
+    normalized = engine().normalize(color)
+    with _store_lock:
+        data = _store()
+        changed = data.get(key(path)) != normalized
+        if changed:
+            data[key(path)] = normalized
+            _store_file().parent.mkdir(parents=True, exist_ok=True)
+            atomic_write(_store_file(), json.dumps(data, indent=1))
+    return normalized, changed
 
 
 @functools.cache

@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from . import color as camera_color
 from . import compose as composer
 from .jobs import Context, StepFailed
 from .timeline import Timeline, youtube_chapter_problems
@@ -257,8 +258,8 @@ def compose_current(ctx: Context, plan: dict, build_music: bool) -> dict[str, An
 
 
 def _color_env(ctx: Context) -> None:
-    """Camera colour for `vcut render` (read by `vcut/color.py`)."""
-    ctx.env["VCUT_COLOR"] = json.dumps((state(ctx).get("settings") or {}).get("color") or {})
+    """The camera file's grade for `vcut render` (read by `vcut/color.py`)."""
+    ctx.env["VCUT_COLOR"] = json.dumps(camera_color.stored((state(ctx).get("inputs") or {}).get("talking")) or {})
 
 
 def _render_env(ctx: Context) -> None:
