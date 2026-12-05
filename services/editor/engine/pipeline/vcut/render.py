@@ -11,6 +11,8 @@ import concurrent.futures as cf
 import shutil
 import subprocess
 import time
+import os
+import functools
 from fractions import Fraction
 from pathlib import Path
 
@@ -96,6 +98,30 @@ def cut_audio(src_wav: Path, dst_wav: Path, edl: dict) -> None:
     sf.write(str(dst_wav), out, sr, subtype="FLOAT")
 
 
+# HDR sources (phones record HLG by default, some cameras PQ) must be tone-mapped to SDR BT.709 before the cut,
+# otherwise they are treated as BT.709 and come out flat, pale and desaturated. Outputs are tagged BT.709, so a
+# working copy made from an HDR source is not converted twice.
+HDR_TRANSFERS = {"arib-std-b67", "smpte2084"}
+_TONEMAP = ("zscale=t=linear:npl={npl},format=gbrpf32le,zscale=p=bt709,tonemap={op}:desat=0,"
+            "zscale=t=bt709:m=bt709:r=tv,")
+
+
+@functools.lru_cache(maxsize=64)
+def _color_transfer(src: str) -> str:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_transfer",
+                          "-of", "csv=p=0", src], capture_output=True, text=True).stdout.strip()
+    return out.split(",")[0] if out else ""
+
+
+def tone_filter(src: Path) -> str:
+    """Filter-chain prefix (ending in a comma) that converts an HDR source to SDR, or "" for SDR sources.
+    `VCUT_TONEMAP` picks the operator (default `mobius:param=0.3`), `VCUT_TONEMAP_NPL` the nominal peak (100)."""
+    if _color_transfer(str(Path(src).resolve())) not in HDR_TRANSFERS:
+        return ""
+    return _TONEMAP.format(npl=os.environ.get("VCUT_TONEMAP_NPL", "100"),
+                           op=os.environ.get("VCUT_TONEMAP", "mobius:param=0.3"))
+
+
 def _bitrate(w: int, h: int, fps: float) -> int:
     return int(min(150e6, max(8e6, w * h * fps * 0.25)))
 
@@ -122,7 +148,7 @@ def cfr_copy(src: Path, dst: Path, fps: str, seek: float, duration: float, info:
     so long static screens or ReplayKit DTS glitches never run the screen ahead of the voice."""
     ensure_writable(dst)
     stamp = dst.with_suffix(".json")
-    key = f"{src.resolve()}|{fps}|{seek:.4f}|{duration:.4f}|chunked{CFR_CHUNK_S}|held"
+    key = f"{src.resolve()}|{fps}|{seek:.4f}|{duration:.4f}|chunked{CFR_CHUNK_S}|held|{tone_filter(src)}"
     if dst.exists() and stamp.exists() and stamp.read_text() == key:
         return dst
 
@@ -140,6 +166,7 @@ def cfr_copy(src: Path, dst: Path, fps: str, seek: float, duration: float, info:
         shutil.rmtree(tmp)
     tmp.mkdir()
     dec = hw.decode_args()
+    tone = tone_filter(src)
 
     def piece(k: int) -> Path:
         f0, n = k * per, min(per, total - k * per)
@@ -157,7 +184,7 @@ def cfr_copy(src: Path, dst: Path, fps: str, seek: float, duration: float, info:
         run([
             "ffmpeg", "-y", "-v", "error", "-fflags", "+igndts", *dec,
             *seek_args, "-i", str(src), "-an",
-            "-vf", f"{pts}{pad},format=yuv420p", "-frames:v", str(n),
+            "-vf", f"{pts}{pad},{tone}format=yuv420p", "-frames:v", str(n),
             *_venc("auto", w, h, fpsf), "-g", str(int(round(fpsf * 2))), "-r", fps, str(out),
         ])
         return out
@@ -242,6 +269,7 @@ def render_one(src: Path, wav: Path, dst: Path, edl: dict, info: dict, encoder: 
     fps = edl["fps"]
     fpsf = edl["fps_float"]
     w, h, scale = _out_size(info, max_height)
+    scale = tone_filter(src) + scale
     venc = _venc(encoder, w, h, fpsf)
     dec = hw.decode_args()
     cdir = (work or dst.parent) / f"chunks_{name}"
