@@ -343,7 +343,6 @@ def render(project: Project, encoder: str = "auto", only: str | None = None, tal
                    max_height=talking_height if name == "talking" else None, work=project.work, name=name,
                    segments=segs, grade=name == "talking" or same_camera)
         print(f"[render]   done at {time.time() - t0:.0f}s", flush=True)
-        make_proxy(project, name)
     print(f"[render] done in {time.time() - t0:.0f}s", flush=True)
 
 

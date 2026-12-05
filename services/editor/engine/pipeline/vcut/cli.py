@@ -357,7 +357,7 @@ def main() -> None:
 
     add("edl", cmd_edl, "build out/edl.json + review.md from decisions")
 
-    sp = add("render", cmd_render, "render talking_cut.mp4 + screen_cut.mp4 + 720p proxies")
+    sp = add("render", cmd_render, "render talking_cut.mp4 + screen_cut.mp4")
     sp.add_argument("--encoder", default="auto", choices=["auto", "hevc", "x264"])
     sp.add_argument("--talking-height", type=int, default=1440, help="downscale camera height (0 = keep source)")
     sp.add_argument("--only", choices=["talking", "screen"])

@@ -23,6 +23,7 @@ DEPENDS: dict[str, tuple[str, ...]] = {
     "draft": ("inputs", "decisions", "color", "visuals", "plan"),
     "final": ("inputs", "decisions", "color", "visuals", "plan"),
     "export": ("inputs", "decisions", "color", "visuals", "plan"),
+    "resolve": ("inputs", "decisions", "color", "visuals", "plan"),
 }
 
 _locks: dict[str, threading.RLock] = {}

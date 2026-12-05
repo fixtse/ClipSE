@@ -58,6 +58,29 @@ def test_build_before_keeps_fails_and_is_recorded(client, project):
     assert st["stages"]["build"]["status"] == "failed"
 
 
+def test_resolve_job_reports_failure_to_the_shared_handoff(client, project):
+    import time
+
+    media = project["media"]
+    client.put("/edits/demo", json={"inputs": {"talking": str(media / "talking.mp4")}})
+    folder = "Resolve/Timeline-00000000-0000-0000-0000-000000000001"
+    outside = client.post("/edits/demo/jobs", json={"step": "resolve", "options": {
+        "dest": str(project["tmp"] / folder),
+    }})
+    assert outside.status_code == 400
+
+    destination = media / folder
+    queued = client.post("/edits/demo/jobs", json={"step": "resolve", "options": {"dest": str(destination)}})
+    assert queued.status_code == 202
+    error_file = destination / "error.txt"
+    for _ in range(50):
+        if error_file.exists():
+            break
+        time.sleep(0.05)
+    assert "Build the current cut" in error_file.read_text()
+    assert not (destination / "Timeline.fcpxml").exists()
+
+
 def test_delete_keeps_the_original_recordings(client, project):
     media = project["media"]
     client.put("/edits/demo", json={"inputs": {"talking": str(media / "talking.mp4")}})

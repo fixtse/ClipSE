@@ -25,8 +25,7 @@ CASC = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_de
 
 
 def src(pdir: Path, name: str) -> Path:
-    p = pdir / "out/proxy" / name
-    return p if p.exists() else pdir / "out" / name
+    return pdir / "out" / name
 
 
 def duration(p: Path) -> float:

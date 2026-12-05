@@ -23,7 +23,7 @@ from .catalog import catalog, valid_font
 from .compose import compose
 from .config import settings
 from .jobs import Job, Runner
-from .steps import AUDIO_EXTS, STEPS, broll_clips_for, has_screen, images_for, layout_mode, sfx_library
+from .steps import AUDIO_EXTS, STEPS, broll_clips_for, has_screen, images_for, layout_mode, resolve_destination, sfx_library
 from .timeline import Timeline
 from .workspace import (EditError, Workspace, atomic_write, bump, checked_media, link_inputs, new_state, now,
                         stage_done, stage_failed, stage_view)
@@ -59,6 +59,10 @@ def ws(edit_id: str) -> Workspace:
 def on_change(job: Job, w: Workspace) -> None:
     if w.exists():
         w.update(lambda st: st.__setitem__("job", job.view()))
+    if job.step == "resolve" and job.status in ("failed", "cancelled"):
+        dest = resolve_destination(w.settings, job.options)
+        dest.mkdir(parents=True, exist_ok=True)
+        atomic_write(dest / "error.txt", job.error or "Resolve timeline preparation was cancelled")
 
 
 def on_finish(job: Job, w: Workspace, error: Exception | None) -> None:
@@ -87,6 +91,8 @@ def on_finish(job: Job, w: Workspace, error: Exception | None) -> None:
             st["outputs"]["shorts"][r["shortId"]] = {**r, "at": now()}
         elif job.step == "stills":
             st["outputs"]["stills"] = {**r, "at": now()}
+        elif job.step == "resolve":
+            stage_done(st, "resolve", result=r)
         elif job.step == "export":
             stage_done(st, "export", result=r)
             st["outputs"]["exports"] = (st["outputs"].get("exports") or [])[-9:] + [{**r, "at": now()}]
@@ -268,8 +274,11 @@ def start_job(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
     step = str(body.get("step", ""))
     if step not in STEPS:
         raise EditError(f"Unknown step '{step}'", 400)
+    options = dict(body.get("options") or {})
+    if step == "resolve":
+        resolve_destination(w.settings, options)
     try:
-        job = runner.submit(w, step, dict(body.get("options") or {}))
+        job = runner.submit(w, step, options)
     except RuntimeError as e:
         raise EditError(str(e)) from None
     return job.view()
@@ -498,7 +507,7 @@ def preview_info(edit_id: str) -> dict[str, Any]:
     if not w.exists():
         raise HTTPException(404, "Edit not found")
     return {"theme": _theme(edit_id), "built": (w.out / "edl.json").exists(),
-            "proxy": (w.out / "proxy" / "talking_cut.mp4").exists()}
+            "proxy": False}
 
 
 @app.get("/preview/preview.js", dependencies=[Depends(authorized)])

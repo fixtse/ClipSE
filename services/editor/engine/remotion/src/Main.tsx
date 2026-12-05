@@ -150,6 +150,7 @@ export type MainProps = {
   silent?: boolean;
   proxy?: boolean;
   scenesOnly?: boolean;
+  resolveLayer?: "picture" | "graphics" | "dialogue" | "music" | "effects";
 };
 
 export const calculateMainMetadata: CalculateMetadataFunction<MainProps> = async ({ props }) => {
@@ -224,7 +225,7 @@ const ImagePanel: React.FC<{
   );
 };
 
-export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib = {}, silent, proxy, scenesOnly }) => {
+export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib = {}, silent, proxy, scenesOnly, resolveLayer }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   if (!edl || !layout) return null;
@@ -299,6 +300,7 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
   const bh = card.h * height;
   const win = layout.window;
 
+  const muteVideo = silent || Boolean(resolveLayer);
   const cardBox = (opacity = 1) => (
     <div style={{ position: "absolute", left: card.x * width, top: card.y * height, width: bw, height: bh, opacity }}>
       {layout.cardEdge ? (
@@ -308,10 +310,50 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
         </>
       ) : null}
       <div style={{ position: "absolute", inset: 0, borderRadius: card.radius, overflow: "hidden", boxShadow: layout.cardEdge ? undefined : "0 12px 40px rgba(0,0,0,0.35)" }}>
-        <CameraCrop src={talking} bw={bw} bh={bh} card={card} muted={silent || opacity < 1} />
+        <CameraCrop src={talking} bw={bw} bh={bh} card={card} muted={muteVideo || opacity < 1} />
       </div>
     </div>
   );
+
+  const foreground = (
+    <>
+      {layout.phones?.length ? <PhoneLayer phones={layout.phones} resolve={(s) => projectFile(project, s)} /> : null}
+      {full && plan ? (
+        <FaceContext.Provider value={card}>
+          <MotionLayer plan={plan} sfxLib={sfxLib} />
+        </FaceContext.Provider>
+      ) : null}
+      {layout.brolls?.length ? (
+        <BrollLayer brolls={layout.brolls} resolve={(s) => projectFile(project, s)} talking={talking} faceX={card.faceX} />
+      ) : null}
+    </>
+  );
+
+  const effects = (
+    <>
+      {(layout.audioClips ?? []).map((c, i) => (
+        <Sequence key={`ac${i}`} from={Math.round(c.from * fps)} durationInFrames={Math.round((c.to - c.from) * fps)} layout="none">
+          <Audio src={projectFile(project, c.src)} startFrom={Math.round((c.srcStart ?? 0) * fps)} volume={Math.pow(10, (c.gainDb ?? 0) / 20)} />
+        </Sequence>
+      ))}
+      {plan ? <SfxTrack plan={plan} sfxLib={sfxLib} /> : null}
+    </>
+  );
+
+  if (resolveLayer === "dialogue") return <Audio src={projectFile(project, "work/cut_master.wav")} />;
+  if (resolveLayer === "effects") return effects;
+  if (resolveLayer === "graphics") {
+    return (
+      <>
+        {foreground}
+        {full && cardScene ? (
+          layout.phoneRec
+            ? <PhoneRecView layout={layout.phoneRec} screen={screen} talking={talking} card={card} cardOnly={cardScene} silent />
+            : cardBox(cardScene)
+        ) : null}
+      </>
+    );
+  }
 
   const sharedOverlays = (
     <>
@@ -331,23 +373,8 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
           />
         </AbsoluteFill>
       ) : null}
-      {layout.phones?.length ? <PhoneLayer phones={layout.phones} resolve={(s) => projectFile(project, s)} /> : null}
-      {full && plan ? (
-        <FaceContext.Provider value={card}>
-          <MotionLayer plan={plan} sfxLib={sfxLib} />
-        </FaceContext.Provider>
-      ) : null}
-      {!silent
-        ? (layout.audioClips ?? []).map((c, i) => (
-            <Sequence key={`ac${i}`} from={Math.round(c.from * fps)} durationInFrames={Math.round((c.to - c.from) * fps)} layout="none">
-              <Audio src={projectFile(project, c.src)} startFrom={Math.round((c.srcStart ?? 0) * fps)} volume={Math.pow(10, (c.gainDb ?? 0) / 20)} />
-            </Sequence>
-          ))
-        : null}
-      {plan && !silent ? <SfxTrack plan={plan} sfxLib={sfxLib} /> : null}
-      {layout.brolls?.length ? (
-        <BrollLayer brolls={layout.brolls} resolve={(s) => projectFile(project, s)} talking={talking} faceX={card.faceX} />
-      ) : null}
+      {resolveLayer !== "picture" ? foreground : null}
+      {!silent && !resolveLayer ? effects : null}
     </>
   );
 
@@ -363,14 +390,14 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
             screen={phoneScreen}
             talking={talking}
             card={card}
-            silent={silent}
+            silent={muteVideo}
             blurs={layout.phoneBlurs}
             clips={layout.phoneClips}
             resolve={(s) => projectFile(project, s)}
           />
         </AbsoluteFill>
         {sharedOverlays}
-        {full && cardScene ? <PhoneRecView layout={layout.phoneRec} screen={phoneScreen} talking={talking} card={card} cardOnly={cardScene} /> : null}
+        {!resolveLayer && full && cardScene ? <PhoneRecView layout={layout.phoneRec} screen={phoneScreen} talking={talking} card={card} cardOnly={cardScene} /> : null}
       </AbsoluteFill>
     );
   }
@@ -450,7 +477,7 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
           {cardBox()}
         </AbsoluteFill>
         {sharedOverlays}
-        {full && cardScene ? cardBox(cardScene) : null}
+        {!resolveLayer && full && cardScene ? cardBox(cardScene) : null}
       </AbsoluteFill>
     );
   }
@@ -502,7 +529,7 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
         {cardBox()}
       </AbsoluteFill>
       {sharedOverlays}
-      {full && cardScene ? cardBox(cardScene) : null}
+      {!resolveLayer && full && cardScene ? cardBox(cardScene) : null}
     </AbsoluteFill>
   );
 };

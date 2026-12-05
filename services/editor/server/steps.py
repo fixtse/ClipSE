@@ -5,14 +5,17 @@ import json
 import re
 import shutil
 import subprocess
+from fractions import Fraction
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from typing import Any
 
 from . import color as camera_color
 from . import compose as composer
-from .jobs import Context, StepFailed
+from .jobs import Cancelled, Context, StepFailed
+from .resolve_export import LAYERS, write_timeline
 from .timeline import Timeline, youtube_chapter_problems
-from .workspace import EditError, atomic_write, within
+from .workspace import EditError, atomic_write, stage_view, within
 
 AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".aif", ".aiff", ".flac", ".ogg")
 
@@ -360,6 +363,69 @@ def final(ctx: Context) -> dict[str, Any]:
             "durationS": composed["durationS"]}
 
 
+# ---------------------------------------------------------------- editable Resolve timeline
+def resolve_destination(settings, options: dict[str, Any]) -> Path:
+    dest = Path(str(options.get("dest") or ""))
+    if (not dest.is_absolute() or not within(dest, settings.export_roots)
+            or dest.parent.name != "Resolve" or not re.fullmatch(r"Timeline-[0-9a-f-]{36}", dest.name)):
+        raise EditError("Resolve timeline destination is outside the configured export folders", 400)
+    return dest
+
+
+def resolve_export(ctx: Context) -> dict[str, Any]:
+    st = state(ctx)
+    dest = resolve_destination(ctx.settings, ctx.job.options)
+    dest.mkdir(parents=True, exist_ok=True)
+    build_stage = stage_view(st).get("build") or {}
+    if build_stage.get("status") != "done" or build_stage.get("stale"):
+        raise StepFailed("Build the current cut before exporting to Resolve")
+    require(ctx, "out/edl.json", "Build the cut first")
+    plan = ctx.ws.json("plan.json") or {"layout": {"mode": layout_mode(st)}}
+    compose_current(ctx, plan, build_music=True)
+    _render_env(ctx)
+    hd = ctx.job.options.get("resolution") != "2160p"
+    scale = "1" if hd else "2"
+    if not hd:
+        ctx.run(vcut(ctx, "render", ctx.ws.id, "--only", "talking", "--talking-height", "0"), "Full-resolution camera")
+
+    with TemporaryDirectory(prefix=".render-", dir=dest) as directory:
+        folder = Path(directory)
+        for index, (key, name, extension, role) in enumerate(LAYERS):
+            ctx.progress(0.1 + index * 0.16, f"Rendering {name.lower()}")
+            output = folder / f"{key}.{extension}"
+            props = json.dumps({"project": ctx.ws.id, "resolveLayer": key})
+            if role:
+                args = ["--codec=wav", "--enforce-audio-track", "--sample-rate=48000"]
+            elif key == "graphics":
+                args = ["--codec=prores", "--prores-profile=4444", "--pixel-format=yuva444p10le",
+                        "--image-format=png", "--muted", f"--scale={scale}"]
+            else:
+                args = ["--codec=prores", "--prores-profile=standard", "--pixel-format=yuv422p10le",
+                        "--muted", f"--scale={scale}"]
+            ctx.run(["npx", "remotion", "render", "Final", str(output), f"--props={props}",
+                     f"--gl={ctx.settings.remotion_gl}", *args], f"Resolve {name}", cwd=ctx.settings.engine / "remotion")
+
+        ctx.progress(0.95, "Preparing the Resolve timeline")
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "stream=width,height,nb_frames,avg_frame_rate", "-of", "json", str(folder / "picture.mov")],
+                               check=True, capture_output=True, text=True)
+        picture = json.loads(probe.stdout)["streams"][0]
+        fps = Fraction(picture["avg_frame_rate"])
+        frames = int(picture["nb_frames"])
+        if ctx.job.cancelled:
+            raise Cancelled()
+        media = dest / "Media"
+        media.mkdir(exist_ok=True)
+        for key, _, extension, _ in LAYERS:
+            filename = f"{key}.{extension}"
+            (folder / filename).replace(media / filename)
+        atomic_write(dest / "Subtitles.srt", Timeline(ctx.ws.dir, snap_cards=True).srt())
+        # Publishing the XML last tells the Resolve worker every referenced file is ready.
+        write_timeline(dest / "Timeline.fcpxml", str(ctx.job.options.get("name") or ctx.ws.id)[:180],
+                       fps, frames, picture["width"], picture["height"])
+    return {"durationS": float(frames / fps)}
+
+
 # ---------------------------------------------------------------- shorts
 def short(ctx: Context) -> dict[str, Any]:
     st = state(ctx)
@@ -418,7 +484,7 @@ def stills(ctx: Context) -> dict[str, Any]:
     out = ctx.ws.work / "stills"
     shutil.rmtree(out, ignore_errors=True)
     _render_env(ctx)
-    props = json.dumps({"project": ctx.ws.id, "proxy": True})
+    props = json.dumps({"project": ctx.ws.id})
     ctx.run(["node", "stills.mjs", "Main", props, str(out), "0.5", *frames], "Preview stills", cwd=ctx.settings.engine / "remotion")
     return {"files": [f"work/stills/t{k:02d}.png" for k in range(len(times))]}
 
@@ -480,4 +546,5 @@ STEPS = {
     "short": short,
     "stills": stills,
     "export": export,
+    "resolve": resolve_export,
 }

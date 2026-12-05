@@ -117,19 +117,21 @@ export const Final: React.FC<FinalProps> = (props) => {
   const { segments = [], cards = [], cardFrames = 55, speech = [], cardSpans = [], sfxLib = {} } = props;
   const chapterStyle = props.chapterStyle ?? props.plan?.chapterStyle ?? "A";
   const chapterSfx = props.plan?.chapterSfx ?? "whoosh_transition";
-  const hasChapterSfx = Boolean(sfxLib[chapterSfx]) && !props.silent;
+  const layer = props.resolveLayer;
+  const visual = !layer || layer === "graphics";
+  const hasChapterSfx = Boolean(sfxLib[chapterSfx]) && !props.silent && (!layer || layer === "effects");
   const music = props.music ?? props.plan?.music;
   const { fps, durationInFrames } = useVideoConfig();
   const sfxBase = props.plan?.sfxVolume ?? 0.0155;
 
   return (
-    <AbsoluteFill style={{ background: "#000" }}>
+    <AbsoluteFill style={{ background: layer ? "transparent" : "#000" }}>
       <Series>
         {segments.map((sg, i) => (
           <React.Fragment key={i}>
             {i > 0 ? (
               <Series.Sequence durationInFrames={cardFrames}>
-                {chapterStyle === "A" ? (
+                {visual && (chapterStyle === "A" ? (
                   <ChapterCardA
                     number={cards[i - 1].number}
                     title={cards[i - 1].title}
@@ -137,7 +139,7 @@ export const Final: React.FC<FinalProps> = (props) => {
                     durationInFrames={cardFrames}
                     backdrop={
                       <Freeze frame={sg.start}>
-                        <Main {...props} silent />
+                        <Main {...props} resolveLayer={undefined} silent />
                       </Freeze>
                     }
                   />
@@ -148,7 +150,7 @@ export const Final: React.FC<FinalProps> = (props) => {
                     sub={cards[i - 1].sub}
                     durationInFrames={cardFrames}
                   />
-                )}
+                ))}
                 {hasChapterSfx ? (
                   <Sequence from={0} layout="none">
                     <Audio src={sfxUrl(chapterSfx)} volume={sfxBase * 0.9} startFrom={Math.round(0.3 * fps)} />
@@ -159,14 +161,14 @@ export const Final: React.FC<FinalProps> = (props) => {
             {sg.end > sg.start ? (
               <Series.Sequence durationInFrames={sg.end - sg.start}>
                 <Sequence from={-sg.start}>
-                  <Main {...props} plan={afterCard(props.plan, sg.start, fps)} />
+                  {layer !== "music" ? <Main {...props} plan={afterCard(props.plan, sg.start, fps)} /> : null}
                 </Sequence>
               </Series.Sequence>
             ) : null}
           </React.Fragment>
         ))}
       </Series>
-      {music && props.musicExists && !props.silent ? (
+      {music && props.musicExists && !props.silent && (!layer || layer === "music") ? (
         <Audio
           src={staticFile(music.file)}
           startFrom={Math.round((props.musicFrom ?? 0) * fps)}

@@ -4,7 +4,7 @@ Zooms the screen recording only where localized action happens — a moving mous
 or a menu/dialog opening — and returns cleanly to full-screen everywhere else.
 
 Workflow (for `layout.window` + `layout.cam` rendered by `Main.tsx` `camAt()`):
-  1. Track cursor + UI changes across `out/proxy/screen_cut.mp4` (5 fps, 8 parallel workers):
+  1. Track cursor + UI changes across `out/screen_cut.mp4` (5 fps, 8 parallel workers):
        uv run --project pipeline --with "opencv-python-headless<4.12" python pipeline/tools/screencam.py track projects/<name>
   2. Propose smooth shots (`work/cam2/shots.json`, automatically skipping `full`, `phones`, and graphics):
        uv run --project pipeline --with "opencv-python-headless<4.12" python pipeline/tools/screencam.py plan projects/<name>
@@ -104,8 +104,7 @@ def changes(a: np.ndarray, b: np.ndarray, ptrs: list, W: int, H: int):
 
 
 def _screen_src(proj: Path) -> Path:
-    proxy = proj / "out/proxy/screen_cut.mp4"
-    return proxy if proxy.exists() else proj / "out/screen_cut.mp4"
+    return proj / "out/screen_cut.mp4"
 
 
 def track_part(args):

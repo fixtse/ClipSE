@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from math import floor
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ def _ref_seconds(ref: Any, by_src: dict[int, dict], words: list[dict]) -> float:
 class Timeline:
     """Maps cut-timeline seconds to the final video (each chapter card inserts `chapterSeconds`)."""
 
-    def __init__(self, project_dir: Path):
+    def __init__(self, project_dir: Path, *, snap_cards: bool = False):
         out = Path(project_dir) / "out"
         self.words: list[dict] = _load(out / "transcript_cut.json", {"words": []})["words"]
         edl = _load(out / "edl.json", {})
@@ -28,11 +29,15 @@ class Timeline:
         self.cut_s: float = edl.get("out_frames", 0) / self.fps if edl else 0.0
         motion = _load(out / "motion.json", {})
         self.card: float = float(motion.get("chapterSeconds", 2)) if motion.get("chapters") else 0.0
+        if snap_cards:
+            # Match Math.round in the Remotion composition at fractional frame rates.
+            self.card = floor(self.card * self.fps + 0.5) / self.fps
         by_src = {w["src_i"]: w for w in self.words}
         cuts = []
         for c in motion.get("chapters", []):
             t = _ref_seconds(c["at"], by_src, self.words) if self.words else 0.0
-            cuts.append((round(t * self.fps) / self.fps, c["title"]))
+            frame = floor(t * self.fps + 0.5) if snap_cards else round(t * self.fps)
+            cuts.append((frame / self.fps, c["title"]))
         self.cards = sorted(cuts)
 
     def shift(self, t: float) -> float:

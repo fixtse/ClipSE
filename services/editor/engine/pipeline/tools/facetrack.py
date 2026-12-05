@@ -1,6 +1,6 @@
 """Track horizontal chair drift across long recordings so the face card stays centred (`out/face_track.json`).
 
-Samples 2 fps on `out/proxy/talking_cut.mp4`, median-smooths over 9 s, holds steady until drift exceeds `THR`,
+Samples 2 fps on `out/talking_cut.mp4`, median-smooths over 9 s, holds steady until drift exceeds `THR`,
 and snaps adjustments onto nearby jump cuts (or eases over 0.8 s).
 
 Usage:
@@ -21,9 +21,7 @@ FPS = 2
 THR = 0.015
 SNAP = 2.0
 EASE = 0.8
-vid = pdir / "out/proxy/talking_cut.mp4"
-if not vid.exists():
-    vid = pdir / "out/talking_cut.mp4"
+vid = pdir / "out/talking_cut.mp4"
 W, H = 640, 360
 p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(vid), "-vf", f"fps={FPS},scale={W}:{H}",
                       "-f", "rawvideo", "-pix_fmt", "gray", "-"], stdout=subprocess.PIPE)

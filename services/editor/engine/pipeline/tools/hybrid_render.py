@@ -194,7 +194,7 @@ def main() -> None:
     ap.add_argument("--runs", default="")
     ap.add_argument("--motion", default="motion.json")
     ap.add_argument("--concurrency", default="")
-    ap.add_argument("--draft", action="store_true", help="720p draft from out/proxy/ files")
+    ap.add_argument("--draft", action="store_true", help="720p draft from the cut media")
     ap.add_argument("--hd", action="store_true", help="1080p final from the full-quality cut files")
     ap.add_argument("--chunk", type=int, default=2000)
     ap.add_argument("--part", default="{}")
@@ -205,7 +205,7 @@ def main() -> None:
 
     root = Path.cwd()
     P = root / "projects" / a.project / "out"
-    SRC = P / "proxy" if a.draft else P
+    SRC = P
     if a.draft:
         W, H, S = 1280, 720, 2 / 3
         ENC = hw.final_encoder_args("4M")
@@ -230,14 +230,13 @@ def main() -> None:
     g["screenAspect"] = layout.get("screenAspect")
     g["screenPad"] = str(P.parent / layout["screenPad"]) if layout.get("screenPad") else None
     make_assets(H_, g)
-    props = json.dumps({"project": a.project, "motionFile": a.motion, **json.loads(a.part),
-                        **({"proxy": True} if a.draft else {})})
+    props = json.dumps({"project": a.project, "motionFile": a.motion, **json.loads(a.part)})
     wg = window_geometry(layout)
     first_plain = next((r for r in plan["runs"] if r["kind"] == "ffmpeg"), None)
     if wg and first_plain:
         (H_ / "bg.png").unlink(missing_ok=True)
         make_window_assets(root, H_, wg, first_plain["cut0"],
-                           json.dumps({"project": a.project, **({"proxy": True} if a.draft else {})}),
+                           json.dumps({"project": a.project}),
                            scale)
     fp = fingerprint(root, P, H_, a.motion, props + " ".join(ENC))
     if (H_ / "inputs.txt").exists() and (H_ / "inputs.txt").read_text() != fp:
