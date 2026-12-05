@@ -89,6 +89,15 @@ export const CANVAS_BG = "radial-gradient(1200px 800px at 50% 25%, #18181B 0%, #
 /** Optional accent border gradient when `layout.cardEdge` is enabled. */
 export const EDGE_GRADIENT = `linear-gradient(135deg, ${ACCENT} 0%, ${ACCENT2} 100%)`;
 
+/**
+ * Glow around framed talking-head cards (b-roll inset/side): a soft haze from a cool colour on the top-left to the
+ * accent on the bottom-right, like a neon box. The cool side is `accent2` when one is set, else violet.
+ */
+const explicitAccent2 = inputs.accent2 ?? hexColor(env("REMOTION_ACCENT2"));
+export const GLOW_FROM = explicitAccent2 && explicitAccent2 !== ACCENT ? explicitAccent2 : "#A855F7";
+export const GLOW_TO = ACCENT;
+export const GLOW_GRADIENT = `linear-gradient(120deg, ${GLOW_FROM} 0%, ${GLOW_FROM} 25%, ${GLOW_TO} 75%, ${GLOW_TO} 100%)`;
+
 export const theme = {
   font: fontFamily,
   mono: "ui-monospace, SFMono-Regular, Menlo, monospace",

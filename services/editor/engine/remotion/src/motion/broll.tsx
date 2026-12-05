@@ -1,6 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Easing, interpolate, OffthreadVideo, Sequence, spring, useCurrentFrame, useVideoConfig } from "remotion";
-import { ACCENT, CANVAS_BG } from "./theme";
+import { GlowFrame } from "./glow";
+import { CANVAS_BG } from "./theme";
 
 /**
  * B-roll over the edit (`layout.brolls`, written by the editor service from the plan's `brolls`).
@@ -107,22 +108,15 @@ export const BrollLayer: React.FC<{
     const faceW = width - panelW - pad * 3;
     const panelBoxH = Math.min(panelH, Math.round(panelW / groupAspect));
     const slide = interpolate(presence, [0, 1], [60, 0]);
-    const panel = (left: number, w: number, h: number, dx: number, child: React.ReactNode, accent = false) => (
-      <div
-        style={{
-          position: "absolute",
-          left: left + dx,
-          top: Math.round((height - h) / 2),
-          width: w,
-          height: h,
-          borderRadius: 28,
-          overflow: "hidden",
-          boxShadow: "0 24px 70px rgba(0,0,0,0.5)",
-          outline: accent ? `3px solid ${ACCENT}` : undefined,
-          outlineOffset: accent ? -3 : undefined,
-        }}
-      >
-        <AbsoluteFill>{child}</AbsoluteFill>
+    const panel = (left: number, w: number, h: number, dx: number, child: React.ReactNode, glow = false) => (
+      <div style={{ position: "absolute", left: left + dx, top: Math.round((height - h) / 2), width: w, height: h }}>
+        {glow ? (
+          <GlowFrame radius={28} intensity={presence}>{child}</GlowFrame>
+        ) : (
+          <div style={{ position: "absolute", inset: 0, borderRadius: 28, overflow: "hidden", boxShadow: "0 24px 70px rgba(0,0,0,0.5)" }}>
+            <AbsoluteFill>{child}</AbsoluteFill>
+          </div>
+        )}
       </div>
     );
     return (
@@ -152,17 +146,12 @@ export const BrollLayer: React.FC<{
           bottom: margin,
           width: cardW,
           height: cardH,
-          borderRadius: 26,
-          overflow: "hidden",
           opacity: Math.min(pop, exit),
           transform: `scale(${cardScale})`,
           transformOrigin: "100% 100%",
-          boxShadow: "0 18px 50px rgba(0,0,0,0.55)",
-          outline: `3px solid ${ACCENT}`,
-          outlineOffset: -3,
         }}
       >
-        {face}
+        <GlowFrame radius={26} intensity={Math.min(pop, exit)}>{face}</GlowFrame>
       </div>
     </>
   );
