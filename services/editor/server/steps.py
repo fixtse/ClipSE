@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -195,7 +196,40 @@ def visuals(ctx: Context) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- compose + render
+DEFAULT_SFX = Path(__file__).resolve().parents[1] / "engine" / "assets" / "sfx"
+
+
+def seed_sfx(settings) -> bool:
+    """Copy the bundled techy sound effects (`tools/sfx_synth.py`, made at image build) into `_assets/sfx/` when they
+    are missing; a file the user put there under the same name is kept. Returns whether anything was added."""
+    if not DEFAULT_SFX.is_dir():
+        return False
+    dst = settings.projects / "_assets" / "sfx"
+    dst.mkdir(parents=True, exist_ok=True)
+    added = False
+    for src in DEFAULT_SFX.glob("*.wav"):
+        target = dst / src.name
+        if not target.exists():
+            shutil.copyfile(src, target)
+            added = True
+    return added
+
+
+def sfx_library(settings) -> dict:
+    """The indexed sound-effect library (`_assets/sfx/library.json`), seeding the defaults and re-indexing when the
+    folder changed. Used by the API (plan saves) and by jobs."""
+    seed_sfx(settings)
+    sfx_dir = settings.projects / "_assets" / "sfx"
+    lib_file = sfx_dir / "library.json"
+    files = [p for p in sfx_dir.glob("*") if p.suffix.lower() in AUDIO_EXTS] if sfx_dir.exists() else []
+    if files and (not lib_file.exists() or max(f.stat().st_mtime for f in files) > lib_file.stat().st_mtime):
+        subprocess.run([settings.python, str(settings.engine / "pipeline/tools/assets.py"), "sfx"], check=True,
+                       cwd=settings.engine, capture_output=True, timeout=300)
+    return json.loads(lib_file.read_text()) if lib_file.exists() else {}
+
+
 def _sfx_library(ctx: Context) -> dict:
+    seed_sfx(ctx.settings)
     sfx_dir = ctx.settings.projects / "_assets" / "sfx"
     lib_file = sfx_dir / "library.json"
     files = [p for p in sfx_dir.glob("*") if p.suffix.lower() in AUDIO_EXTS] if sfx_dir.exists() else []
@@ -282,7 +316,7 @@ def _color_env(ctx: Context) -> None:
 
 
 def _render_env(ctx: Context) -> None:
-    ctx.env.update(composer.theme_env(state(ctx).get("settings") or {}))
+    ctx.env.update(composer.theme_env(state(ctx).get("settings") or {}, ctx.ws.id))
     _color_env(ctx)
 
 

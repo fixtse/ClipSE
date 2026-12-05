@@ -93,6 +93,58 @@ GRAPHICS: list[dict] = [
             "pip": "none | br | tr (default br)",
         },
     },
+    {
+        "type": "popup-list",
+        "kind": "side",
+        "description": "Pop-up card listing things as the speaker names them: each item pops in at its own word with a "
+                       "round check / question / cross / number badge. Use whenever 2-6 things are enumerated (features, "
+                       "reasons, steps, doubts), even short ones.",
+        "fields": {
+            "side": "left | right",
+            "title": "string? max 40 chars, e.g. 'For me' / 'Para mí'",
+            "items": "[{text, at: anchor}] 2-6 items, max 40 chars each; anchor each at the word where it is said",
+            "icon": "check | question | cross | number | dot (default check)",
+            "tone": "positive (green) | concern (orange) | negative (red) | accent | neutral",
+        },
+    },
+    {
+        "type": "scene-board",
+        "kind": "scene",
+        "description": "Full-frame board on a light background with one or two cards of items that pop in as they are "
+                       "said, and (with two columns) a score card on top counting each side. For pros vs cons, for vs "
+                       "against, what works vs what worries.",
+        "fields": {
+            "columns": "[{title, label?: short counter label e.g. 'A FAVOR', tone, icon, items: [{text, at: anchor}] max 5}] 1-2 columns",
+            "tally": "boolean? show the counting score card (default true with two columns)",
+        },
+    },
+    {
+        "type": "tally",
+        "kind": "overlay",
+        "description": "Small running score card at the top of the frame for something that recurs through the video "
+                       "(reasons for vs against, problems found, times something failed). Add one each time a count "
+                       "changes, 3-5 s long, with the previous value in `from` so the number rolls up and pulses.",
+        "fields": {"counters": "[{label: max 14 chars, value: integer, from?: integer previous value, tone}] 1-3 counters"},
+    },
+    {
+        "type": "question",
+        "kind": "overlay",
+        "description": "When the speaker asks the viewers a question: a pinned-comment card with the channel's logo and "
+                       "name, the question typing in, and optional answer buttons. 4-7 s.",
+        "fields": {
+            "text": "string, the question, max 90 chars",
+            "answers": "string[]? 2-3 short answers, e.g. ['Sí', 'No'] for yes/no questions",
+            "pinned": "string? pinned label in the video's language, e.g. 'Pinned by' / 'Fijado por'",
+        },
+    },
+    {
+        "type": "subscribe",
+        "kind": "overlay",
+        "description": "Subscribe call to action when the speaker asks to subscribe (or like / follow): channel logo and "
+                       "name, a cursor clicks the subscribe button and the bell rings, with click and bell sounds. 3-5 s, "
+                       "starting at the word 'subscribe'.",
+        "fields": {"label": "string? button text in the video's language, e.g. 'Suscribirse'", "done": "string? text after the click, e.g. 'Suscrito'"},
+    },
 ]
 
 GRAPHIC_TYPES = {g["type"] for g in GRAPHICS}

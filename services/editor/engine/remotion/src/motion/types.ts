@@ -35,7 +35,13 @@ export type MotionItem = {
 export const isScene = (it: { type: string; fullscreenScene?: boolean }) =>
   it.type.startsWith("scene-") || Boolean(it.fullscreenScene);
 
-export type Chapter = { at: TimeRef; number: number; title: string; sub?: string; art?: string };
+export type Chapter = {
+  at: TimeRef;
+  number: number;
+  title: string;
+  sub?: string;
+  art?: string;
+};
 
 export type MotionPlan = {
   items: MotionItem[];
@@ -45,6 +51,8 @@ export type MotionPlan = {
   chapterSfx?: string;
   music?: { file: string; lufs: number; gainDb?: number; label?: string };
   sfxVolume?: number;
+  /** Sounds not tied to a graphic (e.g. b-roll transitions), played like the items' `sfx`. */
+  sfx?: SfxRef[];
 };
 
 export type CutWord = { w: string; start: number; end: number; src_i: number };

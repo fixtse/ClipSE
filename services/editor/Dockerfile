@@ -93,6 +93,8 @@ RUN --mount=type=cache,target=/root/.npm,sharing=locked \
 
 # 5. Code. The engine runs from source through PYTHONPATH (set per job), so no project install is needed here.
 COPY engine engine
+RUN cd engine/remotion && npm run build:player \
+  && cd .. && "$VIRTUAL_ENV/bin/python" pipeline/tools/sfx_synth.py assets/sfx
 COPY server server
 COPY entrypoint.sh /usr/local/bin/clipse-editor
 # Engine state lives on the data volume: projects, hardware profile and editor config.

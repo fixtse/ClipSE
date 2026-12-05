@@ -2,6 +2,8 @@
 .pytest_cache/
 engine/pipeline/.venv/
 engine/remotion/node_modules/
+engine/remotion/player-dist/
 engine/projects/
 engine/hardware.json
 engine/editor_config.json
+engine/assets/sfx/

@@ -135,3 +135,76 @@ def test_brolls_share_their_range_across_clips_and_hash_their_inputs(project, tm
     assert jobs[0]["dst"] != jobs[1]["dst"]
     joined = " ".join(result["warnings"])
     assert "overlaps" in joined and "'nope' was not provided" in joined
+
+
+LIBRARY = {name: {"duration": 0.5, "peak_at": 0.3} for name in (
+    "tech-whoosh-in", "tech-whoosh-out", "tech-transition", "tech-pop", "tech-chirp", "tech-click", "tech-bell",
+    "tech-blip", "tech-hit")}
+
+
+def test_lists_questions_tallies_and_subscribe_get_anchors_and_techy_sounds(project):
+    from server.compose import compose
+    ws, words = setup(project, list(range(len(make_words()))))
+    plan = {
+        "layout": {"mode": "full"},
+        "chapters": [{"title": "Cutting", "at": {"phrase": "Then we cut"}}],
+        "items": [
+            {"id": "L", "type": "popup-list", "from": {"w": 13}, "to": {"w": 27}, "icon": "check",
+             "items": [{"text": "Sync", "at": {"w": 16}}, "Cut", {"text": "Render", "at": {"phrase": "render the draft"}}]},
+            {"id": "Q", "type": "question", "from": {"w": 3}, "to": {"w": 6}, "text": "Would you build one?", "answers": ["Yes", "No", ""]},
+            {"id": "T", "type": "tally", "from": {"w": 7}, "to": {"w": 9}, "counters": [{"label": "For", "value": 2, "from": 1}, {"label": "bad"}]},
+            {"id": "S", "type": "subscribe", "from": {"w": 30}, "to": {"w": 30}, "label": "Suscribirse"},
+            {"id": "B", "type": "scene-board", "from": {"w": 10}, "to": {"w": 20},
+             "columns": [{"title": "Pros", "items": [{"text": "fast", "at": {"w": 11}}]}, {"title": "Cons", "items": ["loud"]}]},
+            {"id": "X", "type": "popup-list", "from": {"w": 1}, "to": {"w": 2}, "items": ["only one"]},
+        ],
+    }
+    result = compose(ws.dir, plan, sfx_library=LIBRARY)
+    motion = json.loads((ws.out / "motion.json").read_text())
+    items = {it["id"]: it for it in motion["items"]}
+    assert "X" not in items and any("at least 2 items" in w for w in result["warnings"])
+    assert [e["text"] for e in items["L"]["items"]] == ["Sync", "Cut", "Render"]
+    assert items["L"]["items"][0]["at"]["w"] == 16 and "at" not in items["L"]["items"][1]
+    assert [s["name"] for s in items["L"]["sfx"]].count("tech-pop") == 2
+    assert items["Q"]["answers"] == ["Yes", "No"] and [s["name"] for s in items["Q"]["sfx"]] == ["tech-chirp"]
+    assert items["T"]["counters"] == [{"label": "For", "value": 2, "from": 1}]
+    assert "tech-hit" in [s["name"] for s in items["T"]["sfx"]], "a changed count lands with a hit"
+    assert [s["name"] for s in items["S"]["sfx"]] == ["tech-whoosh-in", "tech-click", "tech-bell"]
+    assert items["S"]["to"]["pad"] == 3.0, "subscribe lasts long enough for the click and the bell"
+    assert items["B"]["columns"][1]["items"] == [{"text": "loud"}]
+    assert items["B"]["sfx"][0]["name"] == "tech-transition"
+    assert motion["chapterSfx"] == "tech-transition"
+    assert motion["sfxVolume"] == 0.12, "no camera audio to measure: the default level"
+
+    # Sounds can be switched off, or chosen per item.
+    plan["sfx"] = {"auto": False}
+    plan["items"][1]["sfx"] = [{"name": "tech-pop", "at": {"w": 3}}]
+    compose(ws.dir, plan, sfx_library=LIBRARY)
+    motion = json.loads((ws.out / "motion.json").read_text())
+    items = {it["id"]: it for it in motion["items"]}
+    assert "sfx" not in items["L"] and [s["name"] for s in items["Q"]["sfx"]] == ["tech-pop"]
+    assert "chapterSfx" not in motion
+
+
+def test_sound_effects_follow_the_voice_level(project, tmp_path):
+    import subprocess
+    from server.compose import _sfx_volume_for
+    ws, _ = setup(project, list(range(10)))
+    for db, name in ((0, "loud"), (-20, "quiet")):
+        out = ws.out / "talking_cut.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency=220:duration=3",
+                        "-af", f"volume={db}dB", "-c:a", "aac", str(out)], check=True)
+        (ws.work / "voice_level.json").unlink(missing_ok=True)
+        if name == "loud":
+            loud = _sfx_volume_for(ws.dir)
+        else:
+            quiet = _sfx_volume_for(ws.dir)
+    assert 8 < loud / quiet < 12, "20 dB quieter voice -> effects 20 dB quieter"
+
+
+def test_channel_branding_reaches_the_renderer():
+    from server.compose import theme_env
+    env = theme_env({"channelName": "fixtSE", "channelLogo": "media/channel-logo.png"}, "vm-1")
+    assert env["REMOTION_CHANNEL_NAME"] == "fixtSE"
+    assert env["REMOTION_CHANNEL_LOGO"] == "vm-1/media/channel-logo.png"
+    assert "REMOTION_CHANNEL_LOGO" not in theme_env({"channelLogo": "media/x.png"})

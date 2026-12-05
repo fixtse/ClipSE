@@ -11,7 +11,8 @@
     "@remotion/renderer": "4.0.548",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "remotion": "4.0.548"
+    "remotion": "4.0.548",
+    "@remotion/player": "4.0.548"
   },
   "devDependencies": {
     "@remotion/eslint-config-flat": "4.0.548",
@@ -20,12 +21,14 @@
     "@types/web": "0.0.166",
     "eslint": "9.39.5",
     "prettier": "3.8.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "esbuild": "0.28.1"
   },
   "scripts": {
     "dev": "remotion studio",
     "build": "remotion bundle",
     "upgrade": "remotion upgrade",
-    "lint": "eslint src && tsc --noEmit"
+    "lint": "eslint src && tsc --noEmit",
+    "build:player": "esbuild src/player/entry.tsx --bundle --minify --format=esm --target=es2022 --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --outfile=player-dist/preview.js"
   }
 }

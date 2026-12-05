@@ -23,7 +23,7 @@ from .catalog import catalog, valid_font
 from .compose import compose
 from .config import settings
 from .jobs import Job, Runner
-from .steps import AUDIO_EXTS, STEPS, broll_clips_for, has_screen, images_for, layout_mode
+from .steps import AUDIO_EXTS, STEPS, broll_clips_for, has_screen, images_for, layout_mode, sfx_library
 from .timeline import Timeline
 from .workspace import (EditError, Workspace, atomic_write, bump, checked_media, link_inputs, new_state, now,
                         stage_done, stage_failed, stage_view)
@@ -200,6 +200,21 @@ def put_edit(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
         if "screen" not in linked:
             linked["screen"] = linked["talking"]  # talking-head only: the camera is also the "screen"
 
+    # The channel logo is copied into the edit (`media/channel-logo.<ext>`) so renders and the preview can load it.
+    logo_rel: str | None = None
+    settings_in = body.get("settings") if isinstance(body.get("settings"), dict) else None
+    if settings_in is not None and settings_in.get("channelLogo"):
+        src = checked_media(str(settings_in["channelLogo"]), settings.media_roots)
+        ext = src.suffix.lower()
+        if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+            raise EditError("The channel logo must be a PNG, JPEG or WebP image", 400)
+        media = w.dir / "media"
+        media.mkdir(exist_ok=True)
+        for old in media.glob("channel-logo.*"):
+            old.unlink()
+        shutil.copyfile(src, media / f"channel-logo{ext}")
+        logo_rel = f"media/channel-logo{ext}"
+
     def apply(st: dict[str, Any]) -> None:
         if body.get("title"):
             st["title"] = str(body["title"])[:180]
@@ -214,6 +229,10 @@ def put_edit(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
                 "accent": s.get("accent") if isinstance(s.get("accent"), str) else None,
                 "accent2": s.get("accent2") if isinstance(s.get("accent2"), str) else None,
                 "font": valid_font(s.get("font")) or "inter",
+                "channelName": str(s.get("channelName") or "").strip()[:80] or None,
+                "channelLogo": logo_rel,
+                # Where the logo came from, so the client can tell when it changed and send it again.
+                "channelLogoSource": str(settings_in["channelLogo"]) if logo_rel and settings_in else None,
             }
             bump(st, "plan")
         if linked is not None:
@@ -366,9 +385,8 @@ def put_plan(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {"warnings": [], "applied": False}
     if (w.out / "edl.json").exists():
         resolved = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)}}
-        lib_file = settings.projects / "_assets/sfx/library.json"
         result = {**compose(w.dir, resolved, images=images_for(settings.media_roots, resolved),
-                            sfx_library=json.loads(lib_file.read_text()) if lib_file.exists() else {},
+                            sfx_library=sfx_library(settings),
                             broll_clips=broll_clips_for(settings.media_roots, resolved)), "applied": True}
         atomic_write(w.work / "plan_result.json", json.dumps(result, indent=2))
     w.update(lambda s: bump(s, "plan"))
@@ -461,5 +479,42 @@ def media_color_preview(path: str, at: float = 10.0, color: str | None = None, a
 def get_file(edit_id: str, rel: str) -> FileResponse:
     path = ws(edit_id).file(rel)
     if not path.is_file():
+        raise HTTPException(404, "File not found")
+    return FileResponse(path)
+
+
+def _theme(edit_id: str) -> dict[str, str]:
+    st = ws(edit_id).load()
+    s = st.get("settings") or {}
+    logo = f"{edit_id}/{s['channelLogo']}" if s.get("channelLogo") else None
+    return {k: v for k, v in {"accent": s.get("accent"), "accent2": s.get("accent2"), "font": s.get("font"),
+                              "channelName": s.get("channelName"), "channelLogo": logo}.items() if v}
+
+
+@app.get("/edits/{edit_id}/preview-info", dependencies=[Depends(authorized)])
+def preview_info(edit_id: str) -> dict[str, Any]:
+    """What the live preview page needs: the edit's theme and whether there is a cut to show."""
+    w = ws(edit_id)
+    if not w.exists():
+        raise HTTPException(404, "Edit not found")
+    return {"theme": _theme(edit_id), "built": (w.out / "edl.json").exists(),
+            "proxy": (w.out / "proxy" / "talking_cut.mp4").exists()}
+
+
+@app.get("/preview/preview.js", dependencies=[Depends(authorized)])
+def preview_bundle() -> FileResponse:
+    """The live preview (`engine/remotion/src/player`, built with `npm run build:player`)."""
+    path = settings.engine / "remotion" / "player-dist" / "preview.js"
+    if not path.is_file():
+        raise HTTPException(404, "The preview bundle is not built")
+    return FileResponse(path, media_type="text/javascript")
+
+
+@app.get("/assets/files/{rel:path}", dependencies=[Depends(authorized)])
+def asset_file(rel: str) -> FileResponse:
+    """Shared music and sound effects (`projects/_assets/`), which the preview plays like the renders do."""
+    root = (settings.projects / "_assets").resolve()
+    path = (root / rel).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
         raise HTTPException(404, "File not found")
     return FileResponse(path)

@@ -2,6 +2,9 @@ import React from "react";
 import { MotionItem } from "../types";
 import { CalloutSample } from "./CalloutSample";
 import { LowerThird } from "./LowerThird";
+import { PopupList } from "./PopupList";
+import { Question } from "./Question";
+import { SceneBoard } from "./SceneBoard";
 import { SceneCode } from "./SceneCode";
 import { SceneCompare } from "./SceneCompare";
 import { SceneHeadlineSample } from "./SceneHeadlineSample";
@@ -9,6 +12,8 @@ import { SceneImage } from "./SceneImage";
 import { SceneQuote } from "./SceneQuote";
 import { SceneSteps } from "./SceneSteps";
 import { Stat } from "./Stat";
+import { Subscribe } from "./Subscribe";
+import { Tally } from "./Tally";
 
 /**
  * Motion graphics registry (`motion.json` item `type` -> Remotion component).
@@ -26,4 +31,12 @@ export const GRAPHICS: Record<string, React.FC<{ item: MotionItem }>> = {
   "scene-compare": SceneCompare,
   "scene-code": SceneCode,
   "scene-image": SceneImage,
+  "popup-list": PopupList,
+  "scene-board": SceneBoard,
+  tally: Tally,
+  question: Question,
+  subscribe: Subscribe,
 };
+
+/** Overlays that bring their own card and need no darkening shade behind them. */
+export const BARE_OVERLAYS = new Set(["tally", "question", "subscribe"]);

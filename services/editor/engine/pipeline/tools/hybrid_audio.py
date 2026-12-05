@@ -122,24 +122,25 @@ def main() -> None:
             c0 = (seg_final0[i] - card_frames) * spf
             out[c0: c0 + len(wh)] += wh * sfx_base * 0.9
 
-    # 3. Item SFX events (only sounds present in library.json)
+    # 3. SFX events (only sounds present in library.json)
     base = plan.get("sfxVolume", 0.0155)
     cache: dict[str, np.ndarray] = {}
-    for it in plan.get("items", []):
-        for ev in it.get("sfx", []):
-            L = lib.get(ev["name"])
-            if not L or not (root / L["file"]).exists():
+    # Graphics' own sounds plus plan-level ones (b-roll transitions), like `SfxTrack` in the Remotion renders.
+    events = [ev for it in plan.get("items", []) for ev in it.get("sfx", [])] + list(plan.get("sfx", []))
+    for ev in events:
+        L = lib.get(ev["name"])
+        if not L or not (root / L["file"]).exists():
+            continue
+        x = cache.setdefault(ev["name"], decode(root / L["file"]))
+        start = tref(ev["at"]) - (L["peak_at"] if ev.get("hit") else 0)
+        fr = jsround(start * fps)
+        x_scaled = x[: (math.ceil(L["duration"] * fps) + 2) * spf] * (base * ev.get("vol", 1) * 10 ** (L.get("trim_db", 0) / 20))
+        for i, (s, e) in enumerate(segs):
+            a0, a1 = max(fr * spf, s * spf), min(fr * spf + len(x_scaled), e * spf)
+            if a1 <= a0:
                 continue
-            x = cache.setdefault(ev["name"], decode(root / L["file"]))
-            start = tref(ev["at"]) - (L["peak_at"] if ev.get("hit") else 0)
-            fr = jsround(start * fps)
-            x_scaled = x[: (math.ceil(L["duration"] * fps) + 2) * spf] * (base * ev.get("vol", 1) * 10 ** (L.get("trim_db", 0) / 20))
-            for i, (s, e) in enumerate(segs):
-                a0, a1 = max(fr * spf, s * spf), min(fr * spf + len(x_scaled), e * spf)
-                if a1 <= a0:
-                    continue
-                d0 = (seg_final0[i] - s) * spf + a0
-                out[d0: d0 + (a1 - a0)] += x_scaled[a0 - fr * spf: a1 - fr * spf]
+            d0 = (seg_final0[i] - s) * spf + a0
+            out[d0: d0 + (a1 - a0)] += x_scaled[a0 - fr * spf: a1 - fr * spf]
 
     # 4. Ducked music bed (only if configured and file exists)
     m = plan.get("music")

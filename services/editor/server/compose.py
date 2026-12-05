@@ -29,6 +29,50 @@ WINDOW_PRESET = {"x": 0.03, "y": 0.17, "w": 0.66, "h": 0.66, "radius": 18}
 WINDOW_CARD = {"x": 0.715, "y": 0.17, "w": 0.255, "h": 0.66, "radius": 18}
 FIELDS = {g["type"]: set(g["fields"]) | {"pip"} for g in GRAPHICS}
 MAX_ITEMS = 120
+# Default level of the sound effects (Remotion volume) when the voice level cannot be measured; normally it follows
+# the voice (`_sfx_volume_for`). `plan.sfx.volume` overrides both.
+DEFAULT_SFX_VOLUME = 0.12
+# Where the effects' peaks sit relative to the loudness of active speech (dB): about 8-10 dB under the voice's peaks.
+SFX_OVER_SPEECH_DB = 5.0
+
+
+def _voice_level_db(project_dir: Path) -> float | None:
+    """RMS (dBFS) of the active speech in the cut's camera audio, cached per file in `work/voice_level.json`."""
+    src = project_dir / "out/talking_cut.mp4"
+    if not src.exists():
+        return None
+    stamp = f"{src.stat().st_size}:{int(src.stat().st_mtime)}"
+    cache = project_dir / "work/voice_level.json"
+    if cache.exists():
+        saved = json.loads(cache.read_text())
+        if saved.get("stamp") == stamp:
+            return saved.get("db")
+    try:
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-map", "0:a:0", "-ac", "1", "-ar", "16000",
+                              "-f", "f32le", "-"], capture_output=True, check=True, timeout=600).stdout
+    except (subprocess.SubprocessError, OSError):
+        return None
+    import numpy as np  # the pipeline venv has it; imported here so the API does not need it otherwise
+
+    x = np.frombuffer(raw, np.float32)
+    hop = 800  # 50 ms
+    if len(x) < hop * 4:
+        return None
+    frames = x[: len(x) // hop * hop].reshape(-1, hop)
+    rms = np.sqrt((frames ** 2).mean(axis=1)) + 1e-9
+    loud = rms[20 * np.log10(rms) > 20 * np.log10(rms.max()) - 30]
+    level = float(20 * np.log10(np.sqrt((loud ** 2).mean())))
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_text(json.dumps({"stamp": stamp, "db": round(level, 2)}))
+    return level
+
+
+def _sfx_volume_for(project_dir: Path) -> float:
+    """Remotion volume that puts the (-1 dBFS peak) effects `SFX_OVER_SPEECH_DB` above active speech RMS."""
+    level = _voice_level_db(project_dir)
+    if level is None:
+        return DEFAULT_SFX_VOLUME
+    return round(min(0.6, max(0.004, 10 ** ((level + SFX_OVER_SPEECH_DB) / 20) / 0.89)), 4)
 
 
 class PlanError(ValueError):
@@ -101,6 +145,71 @@ def _sfx(anchors: Anchors, item: dict, library: dict, warnings: list[str]) -> li
     return out
 
 
+def _anchored_entries(anchors: Anchors, raw: Any, limit: int, length: int, item: dict, warnings: list[str]) -> list[dict]:
+    """`[{text, at?}]` (or plain strings) with each `at` resolved to a word time."""
+    out = []
+    for entry in (raw if isinstance(raw, list) else [])[:limit]:
+        if isinstance(entry, str):
+            entry = {"text": entry}
+        if not isinstance(entry, dict) or not str(entry.get("text", "")).strip():
+            continue
+        row = {"text": str(entry["text"]).strip()[:length]}
+        if entry.get("at") is not None:
+            try:
+                row["at"] = anchors.p.W(anchors.word(entry["at"]))
+            except PlanError as e:
+                warnings.append(f"{item.get('id')}: item anchor: {e}")
+        out.append(row)
+    return out
+
+
+# ---------------------------------------------------------------- automatic sound effects
+# Techy transition sounds for every graphic, chapter card and b-roll, unless the plan sets `sfx.auto: false` or an item
+# picks its own `sfx`. Names are the defaults `pipeline/tools/sfx_synth.py` makes; a missing sound is skipped.
+CHAPTER_SFX = "tech-transition"
+SUBSCRIBE_CLICK_S = 1.05
+SUBSCRIBE_BELL_S = 1.45
+MIN_SUBSCRIBE_S = 3.0
+
+
+def _auto_sfx(p: Plan, kind: str, a: int, b: int, fields: dict, library: dict) -> list[dict]:
+    out: list[dict] = []
+
+    def add(name: str, ref: dict, vol: float = 1.0, hit: bool = True) -> None:
+        if name in library:
+            out.append({"name": name, "at": ref, "vol": vol, "hit": hit})
+
+    start, end = p.W(a), p.W(b, 0.2, end=True)
+    if kind.startswith("scene-"):
+        add("tech-transition", start)
+        if kind == "scene-code":
+            add("tech-data", p.W(a, 0.4), 0.6, False)
+        for col in fields.get("columns") or []:
+            for e in col.get("items") or []:
+                if e.get("at"):
+                    add("tech-pop", e["at"], 0.7)
+        add("tech-whoosh-out", end, 0.55, False)
+    elif kind == "subscribe":
+        add("tech-whoosh-in", start, 0.8)
+        add("tech-click", p.W(a, SUBSCRIBE_CLICK_S), 1.0)
+        add("tech-bell", p.W(a, SUBSCRIBE_BELL_S), 0.8)
+    elif kind == "question":
+        add("tech-chirp", start, 0.9)
+    elif kind == "tally":
+        add("tech-blip", start, 0.8)
+        if any(c.get("from") is not None and c["from"] != c["value"] for c in fields.get("counters") or []):
+            add("tech-hit", p.W(a, 0.85), 0.5)
+    else:
+        add("tech-whoosh-in", start, 0.85 if kind != "lower-third" else 0.7)
+        for e in fields.get("items") or []:
+            if e.get("at"):
+                add("tech-pop", e["at"], 0.75)
+        if kind == "stat":
+            add("tech-hit", p.W(a, 0.45), 0.6)
+        add("tech-whoosh-out", end, 0.5, False)
+    return out
+
+
 def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[str]) -> dict | None:
     """Copy the documented fields of a graphic, resolving nested anchors and project images."""
     p = anchors.p
@@ -136,6 +245,43 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
                     warnings.append(f"{item.get('id')}: step anchor: {e}")
             steps.append(entry)
         fields["steps"] = steps
+    if kind == "popup-list":
+        fields["items"] = _anchored_entries(anchors, fields.get("items"), 6, 60, item, warnings)
+        if len(fields["items"]) < 2:
+            warnings.append(f"{item.get('id')}: popup-list needs at least 2 items, skipped")
+            return None
+    if kind == "scene-board":
+        columns = []
+        for col in (fields.get("columns") or [])[:2]:
+            if not isinstance(col, dict):
+                continue
+            entries = _anchored_entries(anchors, col.get("items"), 5, 70, item, warnings)
+            if entries:
+                columns.append({**{k: str(col[k])[:48] for k in ("title", "label", "tone", "icon") if col.get(k)}, "items": entries})
+        if not columns:
+            warnings.append(f"{item.get('id')}: scene-board without items, skipped")
+            return None
+        fields["columns"] = columns
+    if kind == "tally":
+        counters = []
+        for c in (fields.get("counters") or [])[:3]:
+            try:
+                counters.append({"label": str(c["label"])[:14], "value": int(c["value"]),
+                                 **({"from": int(c["from"])} if c.get("from") is not None else {}),
+                                 **({"tone": str(c["tone"])} if c.get("tone") else {})})
+            except (KeyError, TypeError, ValueError):
+                continue
+        if not counters:
+            warnings.append(f"{item.get('id')}: tally without counters, skipped")
+            return None
+        fields["counters"] = counters
+    if kind == "question":
+        fields["text"] = str(fields.get("text", "")).strip()[:120]
+        if not fields["text"]:
+            warnings.append(f"{item.get('id')}: question without text, skipped")
+            return None
+        if fields.get("answers") is not None:
+            fields["answers"] = [str(a)[:16] for a in fields["answers"] if str(a).strip()][:3] if isinstance(fields["answers"], list) else []
     if kind == "scene-image":
         image_id = str(fields.pop("image", ""))
         src = ctx["images"].get(image_id)
@@ -278,6 +424,8 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
     warnings: list[str] = []
     ctx = {"images": images or {}}
     library = sfx_library or {}
+    sfx_cfg = plan.get("sfx") or {}
+    auto_sfx = sfx_cfg.get("enabled", True) and sfx_cfg.get("auto", True)
 
     lay = plan.get("layout") or {}
     mode = lay.get("mode") if lay.get("mode") in ("window", "classic", "full") else "window"
@@ -341,7 +489,12 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
             continue
         extra = {"fullscreen": True} if kind in SIDE_TYPES else {}
         sfx = _sfx(anchors, {**item, "id": iid}, library, warnings)
-        p.add_item(id=iid, type=kind, **p.span(a, b), **fields, **extra, **({"sfx": sfx} if sfx else {}),
+        if not item.get("sfx") and auto_sfx:
+            sfx = _auto_sfx(p, kind, a, b, fields, library)
+        span = p.span(a, b)
+        if kind == "subscribe" and p.E(b) - p.T(a) < MIN_SUBSCRIBE_S:
+            span["to"] = p.W(a, MIN_SUBSCRIBE_S)
+        p.add_item(id=iid, type=kind, **span, **fields, **extra, **({"sfx": sfx} if sfx else {}),
                    **({"note": str(item["note"])[:120]} if item.get("note") else {}))
 
     # B-roll
@@ -378,9 +531,22 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         for i, c in enumerate(deduped)
     ]
 
-    sfx_cfg = plan.get("sfx") or {}
     style = plan.get("chapterStyle") if plan.get("chapterStyle") in ("A", "B") else "A"
     seconds = min(4.0, max(1.2, float(plan.get("chapterSeconds") or 2.2)))
+    # B-roll transitions: a whoosh as each request's clips come in and go out (cover and side change the whole frame).
+    extra_sfx = []
+    if auto_sfx:
+        groups: dict[str, list[dict]] = {}
+        for piece in layout.get("brolls") or []:
+            groups.setdefault(piece["group"], []).append(piece)
+        for pieces in groups.values():
+            t0 = min(x["from"] for x in pieces)
+            t1 = max(x["to"] for x in pieces)
+            if "tech-whoosh-in" in library:
+                extra_sfx.append({"name": "tech-whoosh-in", "at": round(t0 + 0.2, 3), "vol": 0.8, "hit": True})
+            if "tech-whoosh-out" in library:
+                extra_sfx.append({"name": "tech-whoosh-out", "at": round(t1 - 0.3, 3), "vol": 0.45, "hit": False})
+
     (project_dir / "out/layout.json").unlink(missing_ok=True)
     layout_out, motion = p.save(
         layout_update=layout,
@@ -388,12 +554,17 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         chapter_style=style,
         chapter_seconds=seconds,
         music=music,
-        sfx_volume=float(sfx_cfg["volume"]) if sfx_cfg.get("volume") is not None else None,
+        sfx_volume=float(sfx_cfg["volume"]) if sfx_cfg.get("volume") is not None else (_sfx_volume_for(project_dir) if library else None),
     )
     if not sfx_cfg.get("enabled", True):
         for item in motion["items"]:
             item.pop("sfx", None)
-        (project_dir / "out/motion.json").write_text(json.dumps(motion, indent=2) + "\n")
+    else:
+        if extra_sfx:
+            motion["sfx"] = extra_sfx
+        if auto_sfx and CHAPTER_SFX in library:
+            motion["chapterSfx"] = CHAPTER_SFX
+    (project_dir / "out/motion.json").write_text(json.dumps(motion, indent=2) + "\n")
     return {
         "warnings": warnings,
         "items": len(motion["items"]),
@@ -405,9 +576,15 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
     }
 
 
-def theme_env(settings: dict) -> dict[str, str]:
+def theme_env(settings: dict, project: str | None = None) -> dict[str, str]:
     """`REMOTION_*` variables that `remotion/src/motion/theme.ts` reads at render time."""
     env = {}
+    name = str(settings.get("channelName") or "").strip()
+    if name:
+        env["REMOTION_CHANNEL_NAME"] = name[:80]
+    logo = str(settings.get("channelLogo") or "")
+    if logo and project:
+        env["REMOTION_CHANNEL_LOGO"] = f"{project}/{logo}"
     accent = str(settings.get("accent") or "")
     if len(accent) == 7 and accent.startswith("#"):
         env["REMOTION_ACCENT"] = accent
