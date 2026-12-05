@@ -18,11 +18,11 @@ ROLES = ("talking", "screen", "audio")
 # What each stage's output depends on. A stage is stale once any of these revisions moved past the one it used.
 DEPENDS: dict[str, tuple[str, ...]] = {
     "prepare": ("inputs",),
-    "build": ("inputs", "decisions"),
+    "build": ("inputs", "decisions", "color"),
     "visuals": ("inputs", "decisions"),
-    "draft": ("inputs", "decisions", "visuals", "plan"),
-    "final": ("inputs", "decisions", "visuals", "plan"),
-    "export": ("inputs", "decisions", "visuals", "plan"),
+    "draft": ("inputs", "decisions", "color", "visuals", "plan"),
+    "final": ("inputs", "decisions", "color", "visuals", "plan"),
+    "export": ("inputs", "decisions", "color", "visuals", "plan"),
 }
 
 _locks: dict[str, threading.RLock] = {}
@@ -144,7 +144,7 @@ def new_state(edit_id: str) -> dict[str, Any]:
         "language": "en",
         "names": [],
         "settings": {},
-        "revs": {"inputs": 0, "decisions": 0, "visuals": 0, "plan": 0},
+        "revs": {"inputs": 0, "decisions": 0, "color": 0, "visuals": 0, "plan": 0},
         "stages": {},
         "job": None,
         "outputs": {"drafts": [], "final": None, "shorts": {}, "exports": []},

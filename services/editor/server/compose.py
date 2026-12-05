@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .catalog import FONTS, GRAPHIC_TYPES, GRAPHICS, SIDE_TYPES
+from .catalog import GRAPHIC_TYPES, GRAPHICS, SIDE_TYPES, valid_font
 
 _PIPELINE = Path(__file__).resolve().parents[1] / "engine" / "pipeline"
 if str(_PIPELINE) not in sys.path:
@@ -309,6 +309,7 @@ def theme_env(settings: dict) -> dict[str, str]:
     accent2 = str(settings.get("accent2") or "")
     if len(accent2) == 7 and accent2.startswith("#"):
         env["REMOTION_ACCENT2"] = accent2
-    if settings.get("font") in FONTS:
-        env["REMOTION_FONT"] = str(settings["font"])
+    font = valid_font(settings.get("font"))
+    if font:
+        env["REMOTION_FONT"] = font
     return env

@@ -2,6 +2,8 @@
 layouts, fonts and pause labels. Served at `GET /catalog` so clients can put it in their prompts."""
 from __future__ import annotations
 
+import re
+
 ANCHOR_HELP = (
     'Anchors point at spoken words of the cut: {"w": <src word index>} (preferred) or '
     '{"phrase": "exact words from the cut", "last": false}.'
@@ -103,6 +105,16 @@ LAYOUTS = {
 }
 
 FONTS = ["inter", "plus-jakarta-sans", "space-grotesk", "outfit"]
+# Besides the bundled keys above, any Google Fonts family name works ("Bebas Neue", "Montserrat"...): the renderer
+# loads it from Google Fonts at render time and falls back to Inter when it cannot.
+_FONT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ]{0,59}$")
+
+
+def valid_font(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = " ".join(value.split())
+    return value if value in FONTS or _FONT_NAME.match(value) else None
 
 PAUSE_KINDS = {
     "mid": "same sentence (thinking pause or mid-thought period): speaker's natural word gap",

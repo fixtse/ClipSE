@@ -87,3 +87,12 @@ def test_theme_env_only_passes_valid_values():
     assert theme_env({"accent": "#FF0000", "accent2": "red", "font": "outfit"}) == {
         "REMOTION_ACCENT": "#FF0000", "REMOTION_FONT": "outfit"}
     assert theme_env({"font": "comic-sans"}) == {}
+
+
+def test_any_google_font_family_reaches_the_renderer():
+    from server.catalog import valid_font
+    from server.compose import theme_env
+    assert theme_env({"font": "outfit"})["REMOTION_FONT"] == "outfit"
+    assert theme_env({"font": "  Bebas   Neue "})["REMOTION_FONT"] == "Bebas Neue"
+    assert "REMOTION_FONT" not in theme_env({"font": "Evil\"; url(x)"})
+    assert valid_font("") is None and valid_font(3) is None

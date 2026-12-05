@@ -11,8 +11,6 @@ import concurrent.futures as cf
 import shutil
 import subprocess
 import time
-import os
-import functools
 from fractions import Fraction
 from pathlib import Path
 
@@ -20,6 +18,7 @@ import numpy as np
 import soundfile as sf
 
 from . import audio, hw
+from .color import camera_filter, tone_filter
 from .common import Project, ensure_writable, load_json, run
 
 FADE = 0.004  # 4 ms raised-cosine fade out / fade in at each join
@@ -96,30 +95,6 @@ def cut_audio(src_wav: Path, dst_wav: Path, edl: dict) -> None:
         out[:e] *= ramp
         out[-e:] *= ramp[::-1]
     sf.write(str(dst_wav), out, sr, subtype="FLOAT")
-
-
-# HDR sources (phones record HLG by default, some cameras PQ) must be tone-mapped to SDR BT.709 before the cut,
-# otherwise they are treated as BT.709 and come out flat, pale and desaturated. Outputs are tagged BT.709, so a
-# working copy made from an HDR source is not converted twice.
-HDR_TRANSFERS = {"arib-std-b67", "smpte2084"}
-_TONEMAP = ("zscale=t=linear:npl={npl},format=gbrpf32le,zscale=p=bt709,tonemap={op}:desat=0,"
-            "zscale=t=bt709:m=bt709:r=tv,")
-
-
-@functools.lru_cache(maxsize=64)
-def _color_transfer(src: str) -> str:
-    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_transfer",
-                          "-of", "csv=p=0", src], capture_output=True, text=True).stdout.strip()
-    return out.split(",")[0] if out else ""
-
-
-def tone_filter(src: Path) -> str:
-    """Filter-chain prefix (ending in a comma) that converts an HDR source to SDR, or "" for SDR sources.
-    `VCUT_TONEMAP` picks the operator (default `mobius:param=0.3`), `VCUT_TONEMAP_NPL` the nominal peak (100)."""
-    if _color_transfer(str(Path(src).resolve())) not in HDR_TRANSFERS:
-        return ""
-    return _TONEMAP.format(npl=os.environ.get("VCUT_TONEMAP_NPL", "100"),
-                           op=os.environ.get("VCUT_TONEMAP", "mobius:param=0.3"))
 
 
 def _bitrate(w: int, h: int, fps: float) -> int:
@@ -264,12 +239,13 @@ def screen_resync(edl: dict, anchors: list[list[float]], fps: float,
 
 def render_one(src: Path, wav: Path, dst: Path, edl: dict, info: dict, encoder: str, seek: float = 0.0,
                max_height: int | None = None, work: Path | None = None, name: str = "video",
-               segments: list[dict] | None = None) -> None:
+               segments: list[dict] | None = None, grade: bool = False) -> None:
+    """`grade` applies the camera colour grade (`VCUT_COLOR`) on top of the HDR tone mapping every source gets."""
     ensure_writable(dst)
     fps = edl["fps"]
     fpsf = edl["fps_float"]
     w, h, scale = _out_size(info, max_height)
-    scale = tone_filter(src) + scale
+    scale = (camera_filter(src) if grade else tone_filter(src)) + scale
     venc = _venc(encoder, w, h, fpsf)
     dec = hw.decode_args()
     cdir = (work or dst.parent) / f"chunks_{name}"
@@ -340,6 +316,8 @@ def render(project: Project, encoder: str = "auto", only: str | None = None, tal
     print(f"[render] cutting audio ({len(edl['segments'])} segments)…", flush=True)
     cut_audio(project.work / "master.wav", project.work / "cut_master.wav", edl)
 
+    # Talking-head-only edits use the camera as the "screen" too; grade it the same way.
+    same_camera = project.screen.resolve() == project.talking.resolve()
     jobs = [("talking", project.talking, project.out / "talking_cut.mp4"),
             ("screen", project.screen, project.out / "screen_cut.mp4")]
     for name, src, dst in jobs:
@@ -363,7 +341,7 @@ def render(project: Project, encoder: str = "auto", only: str | None = None, tal
               f"{len(_chunks(segs or edl['segments']))} chunks)…", flush=True)
         render_one(src, project.work / "cut_master.wav", dst, edl, info, encoder, seek=seek,
                    max_height=talking_height if name == "talking" else None, work=project.work, name=name,
-                   segments=segs)
+                   segments=segs, grade=name == "talking" or same_camera)
         print(f"[render]   done at {time.time() - t0:.0f}s", flush=True)
         make_proxy(project, name)
     print(f"[render] done in {time.time() - t0:.0f}s", flush=True)

@@ -10,14 +10,16 @@ import hmac
 from contextlib import asynccontextmanager
 import json
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import decisions as dec
-from .catalog import FONTS, catalog
+from . import color as camera_color
+from .catalog import catalog, valid_font
 from .compose import compose
 from .config import settings
 from .jobs import Job, Runner
@@ -207,11 +209,14 @@ def put_edit(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
             st["names"] = [str(n)[:80] for n in body["names"]][:200]
         if body.get("settings") is not None:
             s = body["settings"]
+            previous = st.get("settings") or {}
             st["settings"] = {
                 "layout": s.get("layout") if s.get("layout") in ("window", "classic", "full") else "window",
                 "accent": s.get("accent") if isinstance(s.get("accent"), str) else None,
                 "accent2": s.get("accent2") if isinstance(s.get("accent2"), str) else None,
-                "font": s.get("font") if s.get("font") in FONTS else "inter",
+                "font": valid_font(s.get("font")) or "inter",
+                # Colour has its own endpoint (and revision); keep it when the rest of the settings change.
+                **({"color": previous["color"]} if previous.get("color") else {}),
             }
             bump(st, "plan")
         if linked is not None:
@@ -371,6 +376,55 @@ def put_plan(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
     w.update(lambda s: bump(s, "plan"))
     return result
 
+
+
+# ---------------------------------------------------------------- camera colour
+def _camera(w: Workspace) -> Path | None:
+    talking = (w.load().get("inputs") or {}).get("talking")
+    return Path(talking) if talking else None
+
+
+@app.get("/edits/{edit_id}/color", dependencies=[Depends(authorized)])
+def get_color(edit_id: str) -> dict[str, Any]:
+    w = ws(edit_id)
+    return camera_color.describe(_camera(w), (w.load().get("settings") or {}).get("color"))
+
+
+@app.put("/edits/{edit_id}/color", dependencies=[Depends(authorized)])
+def put_color(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    w = ws(edit_id)
+    color = camera_color.engine().normalize(body.get("color"))
+
+    def apply(st: dict[str, Any]) -> None:
+        current = st.setdefault("settings", {})
+        if current.get("color") != color:
+            current["color"] = color
+            bump(st, "color")
+    w.update(apply)
+    return get_color(edit_id)
+
+
+@app.get("/edits/{edit_id}/color/preview", dependencies=[Depends(authorized)])
+def color_preview(edit_id: str, at: float = 10.0, color: str | None = None, auto: bool = False) -> Response:
+    """JPEG of the camera at `at` s: `color` (JSON; default the saved grade), or only the automatic conversion."""
+    w = ws(edit_id)
+    src = _camera(w)
+    if not src or not src.exists():
+        raise EditError("Choose the camera recording first", 400)
+    if auto:
+        chosen: object = {}
+    elif color:
+        try:
+            chosen = json.loads(color)
+        except json.JSONDecodeError as e:
+            raise EditError("color must be JSON", 400) from e
+    else:
+        chosen = (w.load().get("settings") or {}).get("color")
+    try:
+        frame = camera_color.preview(src, at, chosen)
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
+        raise EditError(f"Could not render the preview: {e}", 500) from e
+    return Response(frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------- files (drafts, finals, previews)

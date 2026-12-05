@@ -94,6 +94,7 @@ def build(ctx: Context) -> dict[str, Any]:
     ctx.progress(0.03, "Building the edit list")
     ctx.run(vcut(ctx, "edl", ctx.ws.id), "Edit list")
     ctx.progress(0.1, "Cutting camera and screen")
+    _color_env(ctx)
     ctx.run(vcut(ctx, "render", ctx.ws.id), "Cut media")
     ctx.progress(0.6, "Verifying frame counts, joins and sync")
     verified = ctx.run(vcut(ctx, "verify", ctx.ws.id), "Verify", ok_codes=(0, 1)) == 0
@@ -255,8 +256,14 @@ def compose_current(ctx: Context, plan: dict, build_music: bool) -> dict[str, An
                             sfx_library=_sfx_library(ctx))
 
 
+def _color_env(ctx: Context) -> None:
+    """Camera colour for `vcut render` (read by `vcut/color.py`)."""
+    ctx.env["VCUT_COLOR"] = json.dumps((state(ctx).get("settings") or {}).get("color") or {})
+
+
 def _render_env(ctx: Context) -> None:
     ctx.env.update(composer.theme_env(state(ctx).get("settings") or {}))
+    _color_env(ctx)
 
 
 def draft(ctx: Context) -> dict[str, Any]:

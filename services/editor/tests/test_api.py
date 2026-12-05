@@ -1,21 +1,6 @@
-import importlib
 import json
 
 import pytest
-
-
-@pytest.fixture()
-def client(project):
-    import server.config as config
-    importlib.reload(config)
-    import server.steps as steps
-    import server.app as app_module
-    importlib.reload(steps)
-    importlib.reload(app_module)
-    from fastapi.testclient import TestClient
-    with TestClient(app_module.app) as c:
-        c.headers["Authorization"] = "Bearer secret"
-        yield c
 
 
 def test_token_is_required(client):

@@ -1,3 +1,4 @@
+import importlib
 import json
 import os
 import sys
@@ -67,3 +68,17 @@ def write_cut(pdir: Path, words: list[dict], kept: list[int], fps: float = 30.0)
            "joins": [], "segments": [{"src_start_s": 0, "src_end_s": out_frames / fps, "out_start_s": 0,
                                        "src_start": 0, "src_end": out_frames, "out_start": 0}]}
     (pdir / "out/edl.json").write_text(json.dumps(edl))
+
+
+@pytest.fixture()
+def client(project):
+    import server.config as config
+    importlib.reload(config)
+    import server.steps as steps
+    import server.app as app_module
+    importlib.reload(steps)
+    importlib.reload(app_module)
+    from fastapi.testclient import TestClient
+    with TestClient(app_module.app) as c:
+        c.headers["Authorization"] = "Bearer secret"
+        yield c

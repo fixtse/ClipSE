@@ -2,7 +2,7 @@ import { loadFont as loadInter } from "@remotion/google-fonts/Inter";
 import { loadFont as loadJakarta } from "@remotion/google-fonts/PlusJakartaSans";
 import { loadFont as loadGrotesk } from "@remotion/google-fonts/SpaceGrotesk";
 import { loadFont as loadOutfit } from "@remotion/google-fonts/Outfit";
-import { getInputProps, spring, SpringConfig } from "remotion";
+import { continueRender, delayRender, getInputProps, spring, SpringConfig } from "remotion";
 
 /**
  * CUSTOMIZE (`setup-editor`):
@@ -42,9 +42,46 @@ const FONTS = {
   "space-grotesk": () => loadGrotesk("normal", { weights: ["500", "600", "700"], subsets: ["latin"] }),
   outfit: () => loadOutfit("normal", { weights: ["500", "600", "700", "800", "900"], subsets: ["latin"] }),
 } as const;
-const fontKey = env("REMOTION_FONT") ?? "inter";
+const WEIGHTS = ["400", "500", "600", "700", "800", "900"];
 
-export const { fontFamily } = (FONTS[fontKey as keyof typeof FONTS] ?? FONTS.inter)();
+/**
+ * Any other Google Fonts family (picked in the editor's font manager, e.g. "Bebas Neue"). Each weight is requested on
+ * its own because Google rejects a whole request when one weight is missing; whatever loads is used, and the render
+ * never fails on a font: Inter stays in the stack as the fallback.
+ */
+const loadGoogleFamily = (family: string): void => {
+  if (typeof document === "undefined") return;
+  const handle = delayRender(`Loading Google font ${family}`, { timeoutInMilliseconds: 60000 });
+  const base = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family).replaceAll("%20", "+")}`;
+  const css = (url: string) => fetch(url).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+  void (async () => {
+    try {
+      let rules = (await Promise.all(WEIGHTS.map((w) => css(`${base}:wght@${w}&display=block`)))).join("\n");
+      if (!rules.trim()) rules = await css(`${base}&display=block`);
+      if (rules.trim()) {
+        const style = document.createElement("style");
+        style.textContent = rules;
+        document.head.appendChild(style);
+        await Promise.all(WEIGHTS.map((w) => document.fonts.load(`${w} 48px "${family}"`).catch(() => [])));
+      } else {
+        console.warn(`Google font "${family}" not found; using Inter`);
+      }
+    } finally {
+      continueRender(handle);
+    }
+  })();
+};
+
+const fontKey = env("REMOTION_FONT") ?? "inter";
+const bundled = FONTS[fontKey as keyof typeof FONTS] as (typeof FONTS)[keyof typeof FONTS] | undefined;
+const custom = bundled ? undefined : fontKey.replace(/[^A-Za-z0-9 ]/g, "").trim();
+if (custom) loadGoogleFamily(custom);
+
+export const fontFamily = bundled
+  ? bundled().fontFamily
+  : custom
+    ? `"${custom}", ${FONTS.inter().fontFamily}`
+    : FONTS.inter().fontFamily;
 
 /** Backdrop used behind framed window layouts (`layout.window`) and full-frame scenes (`Stage`). */
 export const CANVAS_BG = "radial-gradient(1200px 800px at 50% 25%, #18181B 0%, #09090B 75%)";
