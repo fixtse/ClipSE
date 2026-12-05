@@ -11,7 +11,7 @@
 			"**",
 			"!**/.next*",
 			"!services/postgres/migrations/meta/**/*.json",
-			"!services/editor/engine/**"
+			"!services/editor/engine"
 		]
 	},
 	"assist": {
