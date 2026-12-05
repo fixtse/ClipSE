@@ -16,7 +16,7 @@ const ANSWER_COLORS = [TONES.positive, TONES.concern, TONES.neutral];
 
 /**
  * A question to the viewers as a pinned comment (`"type": "question"`): the channel's logo and name, a pinned label
- * (`pinned`, e.g. "Pinned by" / "Fijado por"), the question `text` and optional `answers` chips (e.g. ["Yes", "No"]).
+ * (`pinned`, e.g. "Pinned by"), the question `text` and optional `answers` chips (e.g. ["Yes", "No"]).
  * Pops in over the lower part of the frame; the text types in.
  */
 export const Question: React.FC<{ item: MotionItem }> = ({ item }) => {

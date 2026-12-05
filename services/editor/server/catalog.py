@@ -101,7 +101,7 @@ GRAPHICS: list[dict] = [
                        "reasons, steps, doubts), even short ones.",
         "fields": {
             "side": "left | right",
-            "title": "string? max 40 chars, e.g. 'For me' / 'Para mí'",
+            "title": "string? max 40 chars, e.g. 'For me'",
             "items": "[{text, at: anchor}] 2-6 items, max 40 chars each; anchor each at the word where it is said",
             "icon": "check | question | cross | number | dot (default check)",
             "tone": "positive (green) | concern (orange) | negative (red) | accent | neutral",
@@ -114,7 +114,7 @@ GRAPHICS: list[dict] = [
                        "said, and (with two columns) a score card on top counting each side. For pros vs cons, for vs "
                        "against, what works vs what worries.",
         "fields": {
-            "columns": "[{title, label?: short counter label e.g. 'A FAVOR', tone, icon, items: [{text, at: anchor}] max 5}] 1-2 columns",
+            "columns": "[{title, label?: short counter label e.g. 'FOR' / 'WORRIES', tone, icon, items: [{text, at: anchor}] max 5}] 1-2 columns",
             "tally": "boolean? show the counting score card (default true with two columns)",
         },
     },
@@ -133,8 +133,8 @@ GRAPHICS: list[dict] = [
                        "name, the question typing in, and optional answer buttons. 4-7 s.",
         "fields": {
             "text": "string, the question, max 90 chars",
-            "answers": "string[]? 2-3 short answers, e.g. ['Sí', 'No'] for yes/no questions",
-            "pinned": "string? pinned label in the video's language, e.g. 'Pinned by' / 'Fijado por'",
+            "answers": "string[]? 2-3 short answers, e.g. ['Yes', 'No'] for yes/no questions",
+            "pinned": "string? pinned label, e.g. 'Pinned by'",
         },
     },
     {
@@ -143,7 +143,7 @@ GRAPHICS: list[dict] = [
         "description": "Subscribe call to action when the speaker asks to subscribe (or like / follow): channel logo and "
                        "name, a cursor clicks the subscribe button and the bell rings, with click and bell sounds. 3-5 s, "
                        "starting at the word 'subscribe'.",
-        "fields": {"label": "string? button text in the video's language, e.g. 'Suscribirse'", "done": "string? text after the click, e.g. 'Suscrito'"},
+        "fields": {"label": "string? button text, e.g. 'Subscribe'", "done": "string? text after the click, e.g. 'Subscribed'"},
     },
 ]
 

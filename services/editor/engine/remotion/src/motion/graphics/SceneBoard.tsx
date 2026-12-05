@@ -19,7 +19,7 @@ const ICONS: Icon[] = ["check", "question", "cross", "number", "dot"];
 /**
  * Full-frame board (`"type": "scene-board"`): 1-2 `columns: [{title, tone, icon, label?, items: [{text, at?}]}]` of
  * cards whose items pop in as they are said, plus (`tally: true`, default with two columns) a score card on top that
- * counts each column's items as they appear (`label` names its counter, e.g. "A FAVOR" / "PREOCUPA").
+ * counts each column's items as they appear (`label` names its counter, e.g. "FOR" / "WORRIES").
  * For pros vs cons, for vs against, works vs worries.
  */
 export const SceneBoard: React.FC<{ item: MotionItem }> = ({ item }) => {
