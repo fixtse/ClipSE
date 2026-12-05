@@ -12,7 +12,8 @@ The client (videoManager) asks its own AI provider for decisions and sends them 
 4. `PUT /edits/{id}/keeps`, then `PUT /edits/{id}/pauses`: the reviewed cut.
 5. `build`: EDL, cut render, verify, QA. `visuals`: face card, screen camera, auto zoom, privacy blurs.
 6. `PUT /edits/{id}/plan`: motion graphics, chapter cards, music and SFX (see `GET /catalog`).
-7. `draft` (fast preview), `final` (4K master, −14 LUFS), `short`, `export` (copy into an export root with .srt and chapters).
+7. `draft` (720p preview), `final` (`{"resolution": "1080p"}` or 4K by default, −14 LUFS), `short`, `export`
+   (copy into an export root with .srt and chapters).
 
 Every job is queued on one GPU worker. `GET /edits/{id}` shows stages (with a `stale` flag when inputs changed
 after the stage ran), the running job and outputs. `GET /edits/{id}/files/...` serves drafts and previews with Range support.
@@ -27,6 +28,14 @@ after the stage ran), the running job and outputs. `GET /edits/{id}/files/...` s
 | `REMOTION_GL` | `swangle` | Chrome GL backend (`angle-egl` uses the GPU) |
 
 Models are cached in `/models` (`HF_HOME=/models/whisper`, shared with the `ai` service).
+
+## Building the image
+
+The Dockerfile is layered for caching: PyTorch and its CUDA wheels (~6 GB) sit in their own layer keyed on
+`TORCH_VERSION`, then the rest of `uv.lock`, the API requirements, Remotion's `node_modules` and Chrome, and only then
+the code. Editing the engine or the API rebuilds a few MB. BuildKit cache mounts keep the uv, npm and apt downloads,
+so a changed dependency layer reinstalls from local disk. CI pushes the layer cache to `clipse-editor:buildcache`.
+Keep the `TORCH_*` build args equal to `engine/pipeline/uv.lock` (a test checks this).
 
 ## Tests
 
