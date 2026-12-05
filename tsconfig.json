@@ -41,5 +41,5 @@
 		"apps/web/.next/types/**/*.ts",
 		"apps/web/.next/dev/types/**/*.ts"
 	],
-	"exclude": ["node_modules", "generated", ".next", "apps/web/coverage"]
+	"exclude": ["node_modules", "generated", ".next", "apps/web/coverage", "services/editor/engine"]
 }

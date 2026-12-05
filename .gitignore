@@ -58,3 +58,6 @@ yarn-error.log*
 .codex
 .vscode/
 skills-lock.json
+
+# Editor service working data
+/data/

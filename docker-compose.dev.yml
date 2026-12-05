@@ -100,6 +100,46 @@ services:
       retries: 12
       start_period: 15s
 
+  editor:
+    image: clipse-editor:dev
+    container_name: clipse-editor-dev
+    runtime: nvidia
+    restart: unless-stopped
+    user: "${CLIPSE_EDITOR_UID:-1000}:${CLIPSE_EDITOR_GID:-1000}"
+    build:
+      context: ./services/editor
+      dockerfile: Dockerfile
+    environment:
+      CLIPSE_EDITOR_TOKEN: ${CLIPSE_EDITOR_TOKEN:-}
+      CLIPSE_EDITOR_MEDIA_ROOTS: ${CLIPSE_EDITOR_MEDIA_ROOTS:-${CLIPSE_EDITOR_MEDIA_DIR:-/media}}
+      CLIPSE_EDITOR_EXPORT_ROOTS: ${CLIPSE_EDITOR_EXPORT_ROOTS:-}
+      REMOTION_GL: ${CLIPSE_EDITOR_REMOTION_GL:-swangle}
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:-all}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video,graphics
+    ports:
+      - "${CLIPSE_EDITOR_PORT:-8010}:8010"
+    volumes:
+      # Working files (cut media, drafts, 4K renders) and the shared _assets/music + _assets/sfx library.
+      - ${CLIPSE_EDITOR_DATA_DIR:-editor_dev_data}:/data
+      # Shared with the ai service: Whisper weights are downloaded once.
+      - ./models:/models
+      # Recordings and export folders, mounted at the same path the client (videoManager) uses.
+      - ${CLIPSE_EDITOR_MEDIA_DIR:-/media}:${CLIPSE_EDITOR_MEDIA_DIR:-/media}
+      # Optional second recordings folder (for example $HOME/Videos); add it to CLIPSE_EDITOR_MEDIA_ROOTS too.
+      - ${CLIPSE_EDITOR_MEDIA_DIR2:-./data/editor-media2}:${CLIPSE_EDITOR_MEDIA_DIR2:-/mnt/editor-media2}
+      # Live API code; restart the container after changes.
+      - ./services/editor/server:/opt/editor/server:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=2).read()\"",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+
   db-migrate:
     build:
       context: .
@@ -205,6 +245,8 @@ services:
 
 volumes:
   postgres_dev_data:
+    driver: local
+  editor_dev_data:
     driver: local
   garage_dev_data:
     driver: local

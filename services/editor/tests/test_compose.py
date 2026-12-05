@@ -1,0 +1,89 @@
+import importlib
+import json
+
+from .conftest import make_words, write_cut
+
+
+def setup(project, kept):
+    import server.config as config
+    importlib.reload(config)
+    from server.workspace import Workspace
+    ws = Workspace(config.settings, "demo")
+    words = make_words()
+    write_cut(ws.dir, words, kept)
+    (ws.dir / "work").mkdir(exist_ok=True)
+    return ws, words
+
+
+def test_compose_resolves_anchors_graphics_and_chapters(project):
+    from server.compose import compose
+    kept = [0, 1, 2] + list(range(8, 31))
+    ws, words = setup(project, kept)
+    plan = {
+        "layout": {"mode": "window", "full": [{"from": {"w": 0}, "to": {"phrase": "a video cutter.", "last": True}}]},
+        "chapters": [
+            {"title": "Intro card", "at": {"w": 0}},
+            {"title": "Sync", "at": {"phrase": "First we sync"}},
+            {"title": "Too close", "at": {"phrase": "Then we cut"}},
+        ],
+        "items": [
+            {"type": "callout", "side": "right", "from": {"w": 13}, "to": {"w": 17},
+             "lines": [{"text": "Sync first", "accent": True}, {"text": "by audio", "at": {"w": 16}}]},
+            {"type": "scene-steps", "from": {"w": 13}, "to": {"w": 27}, "title": "Steps",
+             "steps": [{"text": "Sync", "at": {"w": 13}}, {"text": "Cut", "at": {"phrase": "cut the retakes"}}]},
+            {"type": "scene-image", "from": {"w": 18}, "to": {"w": 20}, "image": "missing"},
+            {"type": "made-up", "from": {"w": 1}, "to": {"w": 2}},
+            {"type": "stat", "from": {"w": 5}, "to": {"w": 9}, "value": "12", "suffix": "%", "label": "faster"},
+        ],
+    }
+    result = compose(ws.dir, plan)
+    motion = json.loads((ws.out / "motion.json").read_text())
+    layout = json.loads((ws.out / "layout.json").read_text())
+    assert result["mode"] == "window"
+    assert layout["window"]["w"] == 0.66 and layout["card"]["x"] == 0.715
+    assert len(layout["full"]) == 1 and layout["full"][0]["from"] == 0.0
+    types = [it["type"] for it in motion["items"]]
+    assert types == ["stat", "callout", "scene-steps"]
+    stat = motion["items"][0]
+    # Word 5 was cut: the span starts at the next kept word (8).
+    assert stat["from"]["w"] == 8 and stat["fullscreen"] is True and stat["value"] == 12.0
+    callout = motion["items"][1]
+    assert callout["lines"][1]["at"] == {"w": 16, "pad": 0.0}
+    steps = motion["items"][2]
+    assert steps["steps"][1]["at"]["w"] == 21
+    assert [c["title"] for c in motion["chapters"]] == ["Sync"]
+    joined = " ".join(result["warnings"])
+    assert "very start" in joined and "within 10 s" in joined and "made-up" in joined and "missing" in joined
+
+
+def test_full_mode_covers_the_whole_cut(project):
+    from server.compose import compose
+    ws, _ = setup(project, list(range(0, 31)))
+    compose(ws.dir, {"layout": {"mode": "full"}})
+    layout = json.loads((ws.out / "layout.json").read_text())
+    assert "window" not in layout
+    assert layout["full"][0]["from"] == 0.0 and layout["full"][0]["to"] > 10
+
+
+def test_visual_outputs_are_merged(project):
+    from server.compose import compose
+    ws, _ = setup(project, list(range(0, 31)))
+    (ws.work / "cam2").mkdir(parents=True)
+    (ws.work / "cam2/shots.json").write_text(json.dumps([
+        {"from": 1, "to": 3, "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5, "acts": 3},
+        {"from": 5, "to": 7, "x": 0.2, "y": 0.2, "w": 0.5, "h": 0.5, "acts": 1},
+    ]))
+    (ws.work / "face_card.json").write_text(json.dumps({"faceX": 0.4, "top": 0.1, "zoom": 1.3, "x": 0.9}))
+    (ws.dir / "privacy_tracks.json").write_text(json.dumps([{"a": 1, "b": 2, "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.05}]))
+    compose(ws.dir, {"layout": {"mode": "window"}, "visuals": {"dropShots": [1]}})
+    layout = json.loads((ws.out / "layout.json").read_text())
+    assert layout["cam"] == [{"from": 1, "to": 3, "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5}]
+    assert layout["card"]["faceX"] == 0.4 and layout["card"]["x"] == 0.715  # face framing, not the box
+    assert layout["blurs"][0]["from"] == 1 and layout["blurs"][0]["to"] == 2
+
+
+def test_theme_env_only_passes_valid_values():
+    from server.compose import theme_env
+    assert theme_env({"accent": "#FF0000", "accent2": "red", "font": "outfit"}) == {
+        "REMOTION_ACCENT": "#FF0000", "REMOTION_FONT": "outfit"}
+    assert theme_env({"font": "comic-sans"}) == {}

@@ -1,0 +1,8 @@
+**/__pycache__
+**/.venv
+**/node_modules
+**/.pytest_cache
+tests
+engine/projects
+engine/hardware.json
+engine/editor_config.json

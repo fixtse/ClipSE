@@ -1,0 +1,314 @@
+"""Turn a declarative, word-anchored edit plan into the engine's `out/motion.json` + `out/layout.json`.
+
+This replaces the per-project `make_plan.py` that an agent writes upstream: the client (and its AI) sends JSON that
+anchors every graphic, chapter card and talking-head range to spoken words of the cut, and the engine's own
+`vcut.plan_helper.Plan` resolves those anchors frame-accurately. Face framing, screen-camera shots and privacy
+blurs come from the `visuals` stage and are merged in here, so re-applying a plan never loses them.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from .catalog import FONTS, GRAPHIC_TYPES, GRAPHICS, SIDE_TYPES
+
+_PIPELINE = Path(__file__).resolve().parents[1] / "engine" / "pipeline"
+if str(_PIPELINE) not in sys.path:
+    sys.path.insert(0, str(_PIPELINE))
+
+from vcut.plan_helper import Plan  # noqa: E402
+
+# Framed-window preset: a 16:9 window on the left and a speaker card of the same height on the right (1920x1080 units).
+WINDOW_PRESET = {"x": 0.03, "y": 0.17, "w": 0.66, "h": 0.66, "radius": 18}
+WINDOW_CARD = {"x": 0.715, "y": 0.17, "w": 0.255, "h": 0.66, "radius": 18}
+FIELDS = {g["type"]: set(g["fields"]) | {"pip"} for g in GRAPHICS}
+MAX_ITEMS = 120
+
+
+class PlanError(ValueError):
+    pass
+
+
+class Anchors:
+    """Resolve client anchors (`{"w": i}`, `{"phrase": ...}` or cut seconds) to source word indices in the cut."""
+
+    def __init__(self, plan: Plan):
+        self.p = plan
+        self.pos = {src: k for k, src in enumerate(plan.order)}
+
+    def word(self, ref: Any, last: bool = False) -> int:
+        p = self.p
+        if isinstance(ref, bool):
+            raise PlanError(f"invalid anchor {ref!r}")
+        if isinstance(ref, (int, float)):
+            t = float(ref)
+            best = min(p.cut, key=lambda w: abs((w["end"] if last else w["start"]) - t))
+            return best["src_i"]
+        if isinstance(ref, dict) and "w" in ref:
+            idx = int(ref["w"])
+            if idx in p.words:
+                return idx
+            later = [s for s in p.order if s > idx]
+            if not later:
+                return p.order[-1]
+            # A cut word: snap to the nearest kept word on the side that keeps the span inside the cut.
+            if last:
+                earlier = [s for s in p.order if s < idx]
+                return earlier[-1] if earlier else later[0]
+            return later[0]
+        if isinstance(ref, dict) and isinstance(ref.get("phrase"), str):
+            try:
+                return p.F(ref["phrase"], last=bool(ref.get("last", last)))
+            except KeyError as e:
+                raise PlanError(str(e)) from None
+        raise PlanError(f"invalid anchor {ref!r}")
+
+    def ordered(self, a: int, b: int) -> tuple[int, int]:
+        return (a, b) if self.pos[a] <= self.pos[b] else (b, a)
+
+
+def image_aspect(path: Path) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True,
+    ).stdout.strip()
+    try:
+        w, h = (int(x) for x in out.split(",")[:2])
+        return round(w / h, 4) if w and h else 16 / 9
+    except ValueError:
+        return 16 / 9
+
+
+def _sfx(anchors: Anchors, item: dict, library: dict, warnings: list[str]) -> list[dict]:
+    out = []
+    for s in item.get("sfx") or []:
+        name = str(s.get("name", ""))
+        if name not in library:
+            warnings.append(f"{item.get('id')}: sound '{name}' is not in the SFX library, skipped")
+            continue
+        try:
+            w = anchors.word(s.get("at", item["from"]))
+        except PlanError as e:
+            warnings.append(f"{item.get('id')}: sound '{name}': {e}")
+            continue
+        out.append(anchors.p.sfx(name, w, float(s.get("pad", 0.0)), float(s.get("vol", 1.0)), bool(s.get("hit", True))))
+    return out
+
+
+def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[str]) -> dict | None:
+    """Copy the documented fields of a graphic, resolving nested anchors and project images."""
+    p = anchors.p
+    fields = {k: v for k, v in item.items() if k in FIELDS[kind]}
+    if kind in SIDE_TYPES:
+        fields["side"] = fields.get("side") if fields.get("side") in ("left", "right") else "left"
+    if kind == "callout":
+        lines = []
+        for line in (fields.get("lines") or [])[:4]:
+            if not isinstance(line, dict) or not str(line.get("text", "")).strip():
+                continue
+            entry = {"text": str(line["text"])[:60], **({"accent": True} if line.get("accent") else {})}
+            if line.get("at") is not None:
+                try:
+                    entry["at"] = p.W(anchors.word(line["at"]))
+                except PlanError as e:
+                    warnings.append(f"{item.get('id')}: line anchor: {e}")
+            lines.append(entry)
+        if not lines:
+            warnings.append(f"{item.get('id')}: callout without lines, skipped")
+            return None
+        fields["lines"] = lines
+    if kind == "scene-steps":
+        steps = []
+        for step in (fields.get("steps") or [])[:6]:
+            if not isinstance(step, dict) or not str(step.get("text", "")).strip():
+                continue
+            entry = {"text": str(step["text"])[:80]}
+            if step.get("at") is not None:
+                try:
+                    entry["at"] = p.W(anchors.word(step["at"]))
+                except PlanError as e:
+                    warnings.append(f"{item.get('id')}: step anchor: {e}")
+            steps.append(entry)
+        fields["steps"] = steps
+    if kind == "scene-image":
+        image_id = str(fields.pop("image", ""))
+        src = ctx["images"].get(image_id)
+        if not src:
+            warnings.append(f"{item.get('id')}: image '{image_id}' was not provided, skipped")
+            return None
+        media = p.P / "media"
+        media.mkdir(exist_ok=True)
+        dst = media / f"{image_id}{src.suffix.lower()}"
+        if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+            shutil.copyfile(src, dst)
+        fields["src"] = f"{p.name}/media/{dst.name}"
+        fields["aspect"] = image_aspect(dst)
+    if kind == "stat":
+        try:
+            fields["value"] = float(fields.get("value", 0))
+        except (TypeError, ValueError):
+            warnings.append(f"{item.get('id')}: stat value is not a number, skipped")
+            return None
+    return fields
+
+
+def visuals_layout(project_dir: Path, mode: str) -> dict:
+    """Base layout for a layout mode plus the face framing measured by the `visuals` stage."""
+    layout: dict[str, Any] = {"full": [], "punchIn": 1.08}
+    face = {}
+    face_file = project_dir / "work/face_card.json"
+    if face_file.exists():
+        face = json.loads(face_file.read_text())
+    if mode == "window":
+        layout["window"] = dict(WINDOW_PRESET)
+        layout["card"] = {**WINDOW_CARD, **{k: v for k, v in face.items() if k in ("faceX", "top", "zoom")}}
+    elif face:
+        layout["card"] = face
+    return layout
+
+
+def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = None,
+            music: dict | None = None, sfx_library: dict | None = None) -> dict:
+    """Write `out/motion.json` + `out/layout.json` for `plan`. Returns `{"warnings": [...], "items": n, ...}`."""
+    project_dir = Path(project_dir)
+    p = Plan(project_dir)
+    anchors = Anchors(p)
+    warnings: list[str] = []
+    ctx = {"images": images or {}}
+    library = sfx_library or {}
+
+    lay = plan.get("layout") or {}
+    mode = lay.get("mode") if lay.get("mode") in ("window", "classic", "full") else "window"
+    layout = visuals_layout(project_dir, mode)
+    layout["punchIn"] = float(lay.get("punchIn") or 1.08)
+    if lay.get("cardEdge"):
+        layout["cardEdge"] = True
+
+    # Talking-head ranges
+    if mode == "full":
+        layout["full"] = [p.full(p.order[0], p.order[-1], "talking head")]
+    else:
+        for r in lay.get("full") or []:
+            try:
+                a, b = anchors.ordered(anchors.word(r["from"]), anchors.word(r["to"], last=True))
+                layout["full"].append(p.full(a, b, str(r.get("note", ""))[:80]))
+            except (PlanError, KeyError) as e:
+                warnings.append(f"talking-head range skipped: {e}")
+        layout["full"].sort(key=lambda r: r["from"])
+
+    # Screen camera (window layout), auto-zoom (classic layout), face drift and privacy blurs from `visuals`
+    vis = plan.get("visuals") or {}
+    shots_file = project_dir / "work/cam2/shots.json"
+    if mode == "window" and vis.get("screenCamera", True) and shots_file.exists():
+        drop = set(vis.get("dropShots") or [])
+        layout["cam"] = [
+            {k: s[k] for k in ("from", "to", "x", "y", "w", "h") if k in s}
+            for i, s in enumerate(json.loads(shots_file.read_text())) if i not in drop
+        ]
+    zoom_file = project_dir / "out/layout_autozoom.json"
+    if mode == "classic" and vis.get("autoZoom", True) and zoom_file.exists():
+        drop = set(vis.get("dropZooms") or [])
+        layout["zooms"] = [z for i, z in enumerate(json.loads(zoom_file.read_text()).get("zooms", [])) if i not in drop]
+    track_file = project_dir / "out/face_track.json"
+    if mode != "full" and vis.get("faceTrack") and track_file.exists():
+        layout["faceKeys"] = json.loads(track_file.read_text())
+    blur_file = project_dir / "privacy_tracks.json"
+    if mode != "full" and vis.get("blurs", True) and blur_file.exists():
+        drop = set(vis.get("dropBlurs") or [])
+        tracks = [t for i, t in enumerate(json.loads(blur_file.read_text())) if i not in drop]
+        layout["blurs"] = p.blur_src(tracks)
+
+    # Graphics
+    seen: set[str] = set()
+    for n, item in enumerate((plan.get("items") or [])[:MAX_ITEMS]):
+        kind = str(item.get("type", ""))
+        iid = str(item.get("id") or f"G{n + 1}")[:40]
+        if iid in seen:
+            iid = f"{iid}_{n + 1}"
+        seen.add(iid)
+        if kind not in GRAPHIC_TYPES:
+            warnings.append(f"{iid}: unknown graphic type '{kind}', skipped")
+            continue
+        try:
+            a, b = anchors.ordered(anchors.word(item["from"]), anchors.word(item["to"], last=True))
+        except (PlanError, KeyError) as e:
+            warnings.append(f"{iid}: {e}")
+            continue
+        fields = _fields(anchors, {**item, "id": iid}, kind, ctx, warnings)
+        if fields is None:
+            continue
+        extra = {"fullscreen": True} if kind in SIDE_TYPES else {}
+        sfx = _sfx(anchors, {**item, "id": iid}, library, warnings)
+        p.add_item(id=iid, type=kind, **p.span(a, b), **fields, **extra, **({"sfx": sfx} if sfx else {}),
+                   **({"note": str(item["note"])[:120]} if item.get("note") else {}))
+
+    # Chapter cards
+    chapters = []
+    first = p.order[0]
+    for c in plan.get("chapters") or []:
+        title = str(c.get("title", "")).strip()
+        if not title:
+            continue
+        try:
+            w = anchors.word(c["at"])
+        except (PlanError, KeyError) as e:
+            warnings.append(f"chapter '{title}': {e}")
+            continue
+        if w == first or p.T(w) < 3:
+            warnings.append(f"chapter '{title}' is at the very start; the intro needs no card, skipped")
+            continue
+        chapters.append({"w": w, "title": title[:48], **({"sub": str(c["sub"])[:60]} if c.get("sub") else {})})
+    chapters.sort(key=lambda c: anchors.pos[c["w"]])
+    deduped = []
+    for c in chapters:
+        if deduped and p.T(c["w"]) - p.T(deduped[-1]["w"]) < 10:
+            warnings.append(f"chapter '{c['title']}' is within 10 s of the previous one, skipped")
+            continue
+        deduped.append(c)
+    chapter_list = [
+        {"number": i + 1, "title": c["title"], **({"sub": c["sub"]} if "sub" in c else {}), "at": p.card_at(c["w"])}
+        for i, c in enumerate(deduped)
+    ]
+
+    sfx_cfg = plan.get("sfx") or {}
+    style = plan.get("chapterStyle") if plan.get("chapterStyle") in ("A", "B") else "A"
+    seconds = min(4.0, max(1.2, float(plan.get("chapterSeconds") or 2.2)))
+    (project_dir / "out/layout.json").unlink(missing_ok=True)
+    layout_out, motion = p.save(
+        layout_update=layout,
+        chapters=chapter_list,
+        chapter_style=style,
+        chapter_seconds=seconds,
+        music=music,
+        sfx_volume=float(sfx_cfg["volume"]) if sfx_cfg.get("volume") is not None else None,
+    )
+    if not sfx_cfg.get("enabled", True):
+        for item in motion["items"]:
+            item.pop("sfx", None)
+        (project_dir / "out/motion.json").write_text(json.dumps(motion, indent=2) + "\n")
+    return {
+        "warnings": warnings,
+        "items": len(motion["items"]),
+        "chapters": len(chapter_list),
+        "fullRanges": len(layout_out.get("full", [])),
+        "mode": mode,
+        "durationS": round(p.END + seconds * len(chapter_list), 2),
+    }
+
+
+def theme_env(settings: dict) -> dict[str, str]:
+    """`REMOTION_*` variables that `remotion/src/motion/theme.ts` reads at render time."""
+    env = {}
+    accent = str(settings.get("accent") or "")
+    if len(accent) == 7 and accent.startswith("#"):
+        env["REMOTION_ACCENT"] = accent
+    accent2 = str(settings.get("accent2") or "")
+    if len(accent2) == 7 and accent2.startswith("#"):
+        env["REMOTION_ACCENT2"] = accent2
+    if settings.get("font") in FONTS:
+        env["REMOTION_FONT"] = str(settings["font"])
+    return env

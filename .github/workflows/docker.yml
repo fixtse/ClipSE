@@ -75,6 +75,7 @@ jobs:
             append_image "clipse-ai" "./services/whisper" "./services/whisper/Dockerfile"
             append_image "clipse-ai-hailo" "./services/whisper" "./services/whisper/Dockerfile.hailo" "hailort_wheel_dir=./services/whisper/hailo-packages"
             append_image "clipse-garage-init" "." "services/garage/Dockerfile.init"
+            append_image "clipse-editor" "./services/editor" "./services/editor/Dockerfile"
           elif ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${SHA}^{commit}" 2>/dev/null; then
             echo "Unable to resolve one of the comparison commits; building all images." > changed-files.txt
             append_image "clipse-app" "." "apps/web/Dockerfile"
@@ -83,6 +84,7 @@ jobs:
             append_image "clipse-ai" "./services/whisper" "./services/whisper/Dockerfile"
             append_image "clipse-ai-hailo" "./services/whisper" "./services/whisper/Dockerfile.hailo" "hailort_wheel_dir=./services/whisper/hailo-packages"
             append_image "clipse-garage-init" "." "services/garage/Dockerfile.init"
+            append_image "clipse-editor" "./services/editor" "./services/editor/Dockerfile"
           else
             git diff --name-only "$BEFORE_SHA" "$SHA" > changed-files.txt
 
@@ -105,6 +107,10 @@ jobs:
             if changed_any '^(services/whisper/)'; then
               append_image "clipse-ai" "./services/whisper" "./services/whisper/Dockerfile"
               append_image "clipse-ai-hailo" "./services/whisper" "./services/whisper/Dockerfile.hailo" "hailort_wheel_dir=./services/whisper/hailo-packages"
+            fi
+
+            if changed_any '^(services/editor/)'; then
+              append_image "clipse-editor" "./services/editor" "./services/editor/Dockerfile"
             fi
 
             if changed_any '^(services/garage/)'; then

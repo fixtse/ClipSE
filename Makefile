@@ -3,7 +3,7 @@ SHELL := /bin/sh
 HAILO_DRIVER_ZIP ?=
 HAILO_SAMPLE_AUDIO ?= sample.wav
 
-.PHONY: dev dev-hailo dev-down worker-base-dev prod prod-hailo prod-down logs app-logs worker-logs ai-logs whisper-logs hailo-logs hailo-build hailo-driver-install hailo-health hailo-benchmark db-generate db-migrate typecheck test
+.PHONY: dev dev-hailo dev-down worker-base-dev prod prod-hailo prod-down logs app-logs worker-logs ai-logs editor-logs editor-test whisper-logs hailo-logs hailo-build hailo-driver-install hailo-health hailo-benchmark db-generate db-migrate typecheck test
 
 dev: worker-base-dev
 	docker compose -f docker-compose.dev.yml up --build
@@ -34,6 +34,12 @@ app-logs:
 
 worker-logs:
 	docker compose -f docker-compose.dev.yml logs -f worker
+
+editor-logs:
+	docker compose -f docker-compose.dev.yml logs -f editor
+
+editor-test:
+	cd services/editor && uv run --no-project --python 3.12 --with fastapi==0.115.5 --with httpx --with pytest python -m pytest -q tests
 
 ai-logs:
 	docker compose -f docker-compose.dev.yml logs -f ai

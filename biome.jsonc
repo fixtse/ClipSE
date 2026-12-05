@@ -10,7 +10,8 @@
 		"includes": [
 			"**",
 			"!**/.next*",
-			"!services/postgres/migrations/meta/**/*.json"
+			"!services/postgres/migrations/meta/**/*.json",
+			"!services/editor/engine/**"
 		]
 	},
 	"assist": {

@@ -1,0 +1,7 @@
+.venv/
+.pytest_cache/
+engine/pipeline/.venv/
+engine/remotion/node_modules/
+engine/projects/
+engine/hardware.json
+engine/editor_config.json

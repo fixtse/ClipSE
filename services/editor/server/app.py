@@ -1,0 +1,382 @@
+"""ClipSE editor service: an HTTP job API around the vendored antigravity-video-editor engine (`../engine`).
+
+Clients (videoManager) create an edit from recordings on shared storage, then run the stages in order:
+prepare -> keeps/pauses (client AI) -> build -> visuals -> plan (client AI) -> draft -> final -> export,
+plus vertical shorts. Only one heavy job runs at a time.
+"""
+from __future__ import annotations
+
+import hmac
+from contextlib import asynccontextmanager
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+
+from . import decisions as dec
+from .catalog import FONTS, catalog
+from .compose import compose
+from .config import settings
+from .jobs import Job, Runner
+from .steps import AUDIO_EXTS, STEPS, has_screen, images_for, layout_mode
+from .timeline import Timeline
+from .workspace import (EditError, Workspace, atomic_write, bump, checked_media, link_inputs, new_state, now,
+                        stage_done, stage_failed, stage_view)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    recover_interrupted()
+    yield
+
+
+app = FastAPI(title="ClipSE Editor", version="1.0.0", lifespan=lifespan)
+CONFIG_KEYS = {"language", "default_names", "pause_settings", "privacy_patterns", "audio_setup"}
+
+
+# ---------------------------------------------------------------- auth & errors
+def authorized(authorization: str = Header(default="")) -> None:
+    if not settings.token:
+        return
+    if not hmac.compare_digest(authorization, f"Bearer {settings.token}"):
+        raise HTTPException(401, "Invalid editor token")
+
+
+@app.exception_handler(EditError)
+async def edit_error(_request: Request, exc: EditError) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+
+def ws(edit_id: str) -> Workspace:
+    return Workspace(settings, edit_id)
+
+
+# ---------------------------------------------------------------- job bookkeeping
+def on_change(job: Job, w: Workspace) -> None:
+    if w.exists():
+        w.update(lambda st: st.__setitem__("job", job.view()))
+
+
+def on_finish(job: Job, w: Workspace, error: Exception | None) -> None:
+    def apply(st: dict[str, Any]) -> None:
+        st["job"] = job.view()
+        if error is not None:
+            if job.status == "failed":
+                stage_failed(st, job.step, job.error or "failed")
+            return
+        r = job.result
+        if job.step == "prepare":
+            stage_done(st, "prepare", result=r)
+            bump(st, "decisions")  # analysis rewrote work/decisions.json
+        elif job.step == "build":
+            stage_done(st, "build", result=r)
+        elif job.step == "visuals":
+            stage_done(st, "visuals", result=r)
+            bump(st, "visuals")
+        elif job.step == "draft":
+            stage_done(st, "draft", result=r)
+            st["outputs"]["drafts"].append({**r, "at": now()})
+        elif job.step == "final":
+            stage_done(st, "final", result=r)
+            st["outputs"]["final"] = {**r, "at": now()}
+        elif job.step == "short":
+            st["outputs"]["shorts"][r["shortId"]] = {**r, "at": now()}
+        elif job.step == "stills":
+            st["outputs"]["stills"] = {**r, "at": now()}
+        elif job.step == "export":
+            stage_done(st, "export", result=r)
+            st["outputs"]["exports"] = (st["outputs"].get("exports") or [])[-9:] + [{**r, "at": now()}]
+    w.update(apply)
+
+
+runner = Runner(STEPS, on_change, on_finish, settings)
+
+
+def recover_interrupted() -> None:
+    settings.projects.mkdir(parents=True, exist_ok=True)
+    for state_file in settings.projects.glob("*/edit.json"):
+        w = ws(state_file.parent.name)
+        st = w.load()
+        job = st.get("job")
+        if job and job.get("status") in ("queued", "running"):
+            def fail(s: dict[str, Any]) -> None:
+                s["job"] = {**s["job"], "status": "failed", "error": "Interrupted by an editor restart", "finishedAt": now()}
+                stage_failed(s, s["job"]["step"], "Interrupted by an editor restart")
+            w.update(fail)
+
+
+# ---------------------------------------------------------------- service
+@app.get("/health")
+def health() -> dict[str, Any]:
+    hw_file = settings.engine / "hardware.json"
+    return {
+        "ok": True,
+        "engine": (settings.engine / "pipeline/vcut").is_dir(),
+        "remotion": (settings.engine / "remotion/node_modules").is_dir(),
+        "hardware": json.loads(hw_file.read_text()) if hw_file.exists() else None,
+        "mediaRoots": [str(p) for p in settings.media_roots],
+        "exportRoots": [str(p) for p in settings.export_roots],
+        "busy": any(j.status == "running" for j in runner.jobs.values()),
+    }
+
+
+def _assets() -> dict[str, Any]:
+    root = settings.projects / "_assets"
+    music = sorted(str(p.relative_to(root / "music")) for p in (root / "music").rglob("*")
+                   if p.suffix.lower() in AUDIO_EXTS) if (root / "music").exists() else []
+    lib_file = root / "sfx/library.json"
+    sfx = sorted(json.loads(lib_file.read_text())) if lib_file.exists() else sorted(
+        {p.stem for p in (root / "sfx").glob("*") if p.suffix.lower() in AUDIO_EXTS}) if (root / "sfx").exists() else []
+    return {"music": music, "sfx": sfx}
+
+
+@app.get("/catalog", dependencies=[Depends(authorized)])
+def get_catalog() -> dict[str, Any]:
+    return {**catalog(), "assets": _assets()}
+
+
+@app.get("/config", dependencies=[Depends(authorized)])
+def get_config() -> dict[str, Any]:
+    path = settings.engine / "editor_config.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+@app.put("/config", dependencies=[Depends(authorized)])
+def put_config(body: dict[str, Any]) -> dict[str, Any]:
+    current = get_config()
+    current.update({k: v for k, v in body.items() if k in CONFIG_KEYS})
+    path = settings.engine / "editor_config.json"
+    target = path.resolve() if path.is_symlink() else path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(target, json.dumps(current, indent=2))
+    return current
+
+
+# ---------------------------------------------------------------- edits
+def _files(w: Workspace) -> dict[str, bool]:
+    names = ["out/edl.json", "out/transcript_cut.json", "out/qa.md", "out/review.md", "out/face_check.png",
+             "out/layout.json", "out/motion.json", "plan.json", "privacy_tracks.json", "work/cam2/shots.json"]
+    return {n: (w.dir / n).exists() for n in names}
+
+
+def _view(w: Workspace) -> dict[str, Any]:
+    st = w.load()
+    job = runner.active(w.id)
+    return {**st, "stages": stage_view(st), "job": job.view() if job else st.get("job"), "files": _files(w),
+            "hasScreen": has_screen(st), "layoutMode": layout_mode(st)}
+
+
+@app.get("/edits", dependencies=[Depends(authorized)])
+def list_edits() -> list[dict[str, Any]]:
+    out = []
+    for state_file in sorted(settings.projects.glob("*/edit.json")):
+        st = json.loads(state_file.read_text())
+        out.append({"id": st["id"], "title": st.get("title"), "updatedAt": st.get("updatedAt")})
+    return out
+
+
+@app.put("/edits/{edit_id}", dependencies=[Depends(authorized)])
+def put_edit(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    w = ws(edit_id)
+    if runner.active(edit_id):
+        raise EditError("Wait for the running step to finish")
+    if not w.exists():
+        w.dir.mkdir(parents=True, exist_ok=True)
+        for sub in ("inputs", "work", "out"):
+            (w.dir / sub).mkdir(exist_ok=True)
+        w.save(new_state(edit_id))
+
+    inputs = body.get("inputs")
+    linked: dict[str, Path] | None = None
+    if inputs is not None:
+        if not inputs.get("talking"):
+            raise EditError("A camera (talking) recording is required", 400)
+        linked = {role: checked_media(str(inputs[role]), settings.media_roots)
+                  for role in ("talking", "screen", "audio") if inputs.get(role)}
+        if "screen" not in linked:
+            linked["screen"] = linked["talking"]  # talking-head only: the camera is also the "screen"
+
+    def apply(st: dict[str, Any]) -> None:
+        if body.get("title"):
+            st["title"] = str(body["title"])[:180]
+        if body.get("language"):
+            st["language"] = str(body["language"])[:8]
+        if body.get("names") is not None:
+            st["names"] = [str(n)[:80] for n in body["names"]][:200]
+        if body.get("settings") is not None:
+            s = body["settings"]
+            st["settings"] = {
+                "layout": s.get("layout") if s.get("layout") in ("window", "classic", "full") else "window",
+                "accent": s.get("accent") if isinstance(s.get("accent"), str) else None,
+                "accent2": s.get("accent2") if isinstance(s.get("accent2"), str) else None,
+                "font": s.get("font") if s.get("font") in FONTS else "inter",
+            }
+            bump(st, "plan")
+        if linked is not None:
+            new = {role: str(path) for role, path in linked.items()}
+            if new != st.get("inputs"):
+                link_inputs(w, linked)
+                st["inputs"] = new
+                bump(st, "inputs")
+    w.update(apply)
+    return _view(w)
+
+
+@app.get("/edits/{edit_id}", dependencies=[Depends(authorized)])
+def get_edit(edit_id: str) -> dict[str, Any]:
+    return _view(ws(edit_id))
+
+
+@app.delete("/edits/{edit_id}", dependencies=[Depends(authorized)])
+def delete_edit(edit_id: str) -> dict[str, Any]:
+    w = ws(edit_id)
+    if runner.active(edit_id):
+        raise EditError("Cancel the running step first")
+    if w.dir.exists():
+        # rmtree removes the `inputs/` symlinks themselves, never the recordings they point to.
+        shutil.rmtree(w.dir)
+    return {"deleted": edit_id}
+
+
+@app.post("/edits/{edit_id}/jobs", status_code=202, dependencies=[Depends(authorized)])
+def start_job(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    w = ws(edit_id)
+    w.load()
+    step = str(body.get("step", ""))
+    if step not in STEPS:
+        raise EditError(f"Unknown step '{step}'", 400)
+    try:
+        job = runner.submit(w, step, dict(body.get("options") or {}))
+    except RuntimeError as e:
+        raise EditError(str(e)) from None
+    return job.view()
+
+
+@app.post("/edits/{edit_id}/cancel", dependencies=[Depends(authorized)])
+def cancel_job(edit_id: str) -> dict[str, Any]:
+    job = runner.cancel(edit_id)
+    return {"cancelled": bool(job)}
+
+
+@app.get("/edits/{edit_id}/log", dependencies=[Depends(authorized)])
+def latest_log(edit_id: str, lines: int = 200) -> dict[str, Any]:
+    logs = sorted((ws(edit_id).dir / "logs").glob("*.log"))
+    if not logs:
+        return {"name": None, "text": ""}
+    text = logs[-1].read_text(errors="replace").splitlines()[-max(1, min(lines, 2000)):]
+    return {"name": logs[-1].name, "text": "\n".join(text)}
+
+
+# ---------------------------------------------------------------- editorial decisions
+@app.get("/edits/{edit_id}/transcript", dependencies=[Depends(authorized)])
+def get_transcript(edit_id: str) -> dict[str, Any]:
+    return dec.transcript(ws(edit_id))
+
+
+@app.get("/edits/{edit_id}/decisions", dependencies=[Depends(authorized)])
+def get_decisions(edit_id: str) -> dict[str, Any]:
+    return dec.view(ws(edit_id))
+
+
+def _decide(edit_id: str, fn) -> dict[str, Any]:
+    w = ws(edit_id)
+    if runner.active(edit_id):
+        raise EditError("Wait for the running step to finish")
+    result = fn(w)
+    w.update(lambda st: bump(st, "decisions"))
+    return result
+
+
+@app.put("/edits/{edit_id}/keeps", dependencies=[Depends(authorized)])
+def put_keeps(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    result = _decide(edit_id, lambda w: dec.apply_keeps(w, body))
+    return {**result, "pauses": dec.pause_candidates(ws(edit_id))}
+
+
+@app.get("/edits/{edit_id}/pauses", dependencies=[Depends(authorized)])
+def get_pauses(edit_id: str) -> list[dict[str, Any]]:
+    return dec.pause_candidates(ws(edit_id))
+
+
+@app.put("/edits/{edit_id}/pauses", dependencies=[Depends(authorized)])
+def put_pauses(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    return _decide(edit_id, lambda w: dec.apply_pauses(w, body))
+
+
+# ---------------------------------------------------------------- the built cut
+@app.get("/edits/{edit_id}/cut", dependencies=[Depends(authorized)])
+def get_cut(edit_id: str) -> dict[str, Any]:
+    w = ws(edit_id)
+    if not (w.out / "transcript_cut.json").exists():
+        raise EditError("Build the cut first")
+    tl = Timeline(w.dir)
+    edl = w.json("out/edl.json", {})
+    return {
+        "cutS": round(tl.cut_s, 2),
+        "finalS": round(tl.final_s, 2),
+        "fps": tl.fps,
+        "sourceS": round(edl.get("source_s", 0), 2),
+        "joins": len(edl.get("joins", [])),
+        "sentences": tl.sentences(),
+        "chapters": tl.chapters(),
+        "review": w.text("out/review.md", 60_000),
+        "qa": w.text("out/qa.md", 60_000),
+        "qaHeard": w.text("out/qa_heard.md", 200_000),
+    }
+
+
+@app.get("/edits/{edit_id}/visuals", dependencies=[Depends(authorized)])
+def get_visuals(edit_id: str) -> dict[str, Any]:
+    w = ws(edit_id)
+    sheets = sorted(p.relative_to(w.dir).as_posix() for p in (w.work / "cam2/sheets").glob("*.jpg")) \
+        if (w.work / "cam2/sheets").exists() else []
+    return {
+        "faceCard": w.json("work/face_card.json"),
+        "faceCheck": "out/face_check.png" if (w.out / "face_check.png").exists() else None,
+        "shots": w.json("work/cam2/shots.json", []),
+        "sheets": sheets,
+        "zooms": (w.json("out/layout_autozoom.json", {}) or {}).get("zooms", []),
+        "blurs": w.json("privacy_tracks.json", []),
+        "ocrHits": w.json("out/ocr_hits.json", []),
+    }
+
+
+# ---------------------------------------------------------------- plan (graphics, chapters, layout, audio)
+@app.get("/edits/{edit_id}/plan", dependencies=[Depends(authorized)])
+def get_plan(edit_id: str) -> dict[str, Any]:
+    w = ws(edit_id)
+    return {"plan": w.json("plan.json"), "motion": w.json("out/motion.json"), "layout": w.json("out/layout.json"),
+            "result": w.json("work/plan_result.json")}
+
+
+@app.put("/edits/{edit_id}/plan", dependencies=[Depends(authorized)])
+def put_plan(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    w = ws(edit_id)
+    if runner.active(edit_id):
+        raise EditError("Wait for the running step to finish")
+    st = w.load()
+    plan = body.get("plan")
+    if not isinstance(plan, dict):
+        raise EditError("Send {plan: {...}}", 400)
+    atomic_write(w.dir / "plan.json", json.dumps(plan, indent=2, ensure_ascii=False))
+    result: dict[str, Any] = {"warnings": [], "applied": False}
+    if (w.out / "edl.json").exists():
+        resolved = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)}}
+        lib_file = settings.projects / "_assets/sfx/library.json"
+        result = {**compose(w.dir, resolved, images=images_for(settings.media_roots, resolved),
+                            sfx_library=json.loads(lib_file.read_text()) if lib_file.exists() else {}), "applied": True}
+        atomic_write(w.work / "plan_result.json", json.dumps(result, indent=2))
+    w.update(lambda s: bump(s, "plan"))
+    return result
+
+
+
+# ---------------------------------------------------------------- files (drafts, finals, previews)
+@app.get("/edits/{edit_id}/files/{rel:path}", dependencies=[Depends(authorized)])
+def get_file(edit_id: str, rel: str) -> FileResponse:
+    path = ws(edit_id).file(rel)
+    if not path.is_file():
+        raise HTTPException(404, "File not found")
+    return FileResponse(path)

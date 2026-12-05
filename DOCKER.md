@@ -49,6 +49,7 @@ docker compose -f docker-compose.yml -f docker-compose.intel.yml -f docker-compo
 - `postgres` - PostgreSQL
 - `garage` - S3-compatible object storage
 - `garage-init` - local Garage bucket/key initialization
+- `editor` - AI long-form video editor API (port 8010), used by videoManager. See [services/editor/README.md](services/editor/README.md)
 
 ## Images
 
@@ -58,6 +59,7 @@ docker compose -f docker-compose.yml -f docker-compose.intel.yml -f docker-compo
 - `ghcr.io/fixtse/clipse-ai`
 - `ghcr.io/fixtse/clipse-ai-hailo`
 - `ghcr.io/fixtse/clipse-garage-init`
+- `ghcr.io/fixtse/clipse-editor`
 
 Override images with:
 

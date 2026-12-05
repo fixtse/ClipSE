@@ -9,6 +9,11 @@ services:
       context: ./services/whisper
       dockerfile: Dockerfile
 
+  editor:
+    build:
+      context: ./services/editor
+      dockerfile: Dockerfile
+
   worker-base:
     image: ${CLIPSE_WORKER_BASE_IMAGE:-clipse-worker-base:local}
     build:

@@ -1,0 +1,422 @@
+"""Engine steps run by the job runner. Each wraps the same `vcut` commands and tools the upstream skills run."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+from . import compose as composer
+from .jobs import Context, StepFailed
+from .timeline import Timeline, youtube_chapter_problems
+from .workspace import EditError, atomic_write, within
+
+AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".aif", ".aiff", ".flac", ".ogg")
+
+
+# ---------------------------------------------------------------- command helpers
+def vcut(ctx: Context, *args: str) -> list[str]:
+    return [ctx.settings.python, "-m", "vcut.cli", *args]
+
+
+def tool(ctx: Context, name: str, *args: str) -> list[str]:
+    return [ctx.settings.python, f"pipeline/tools/{name}.py", *args]
+
+
+def proj_arg(ctx: Context) -> str:
+    return f"projects/{ctx.ws.id}"
+
+
+def state(ctx: Context) -> dict[str, Any]:
+    return ctx.ws.load()
+
+
+def has_screen(st: dict[str, Any]) -> bool:
+    inputs = st.get("inputs") or {}
+    return bool(inputs.get("screen")) and inputs.get("screen") != inputs.get("talking")
+
+
+def layout_mode(st: dict[str, Any]) -> str:
+    mode = (st.get("settings") or {}).get("layout")
+    if not has_screen(st):
+        return "full"
+    return mode if mode in ("window", "classic", "full") else "window"
+
+
+def require(ctx: Context, rel: str, message: str) -> None:
+    if not (ctx.ws.dir / rel).exists():
+        raise StepFailed(message)
+
+
+# ---------------------------------------------------------------- prepare: probe + sync + transcribe + analyze
+def prepare(ctx: Context) -> dict[str, Any]:
+    st = state(ctx)
+    o = ctx.job.options
+    hw_file = ctx.settings.engine / "hardware.json"
+    if not hw_file.exists():
+        ctx.progress(0.02, "Testing GPU and video encoders (first run only)")
+        ctx.run(vcut(ctx, "setup"), "Hardware setup")
+    names = [n.strip() for n in st.get("names") or [] if n.strip()]
+    atomic_write(ctx.ws.dir / "names.txt", "\n".join(names) + ("\n" if names else ""))
+    sync_file = ctx.ws.dir / "sync.json"
+    if o.get("screenStart") is not None:
+        atomic_write(sync_file, json.dumps({"screen_start": float(o["screenStart"])}))
+    elif o.get("clearSync"):
+        sync_file.unlink(missing_ok=True)
+    args = ["prepare", ctx.ws.id, "--language", st.get("language") or "en", "--model", str(o.get("model") or "large-v3")]
+    if o.get("until"):
+        args += ["--until", str(float(o["until"]))]
+    if o.get("fps"):
+        args += ["--fps", str(o["fps"])]
+    if o.get("skipTranscribe") and (ctx.ws.work / "words.json").exists():
+        args.append("--skip-transcribe")
+    ctx.progress(0.05, "Syncing and transcribing")
+    ctx.run(vcut(ctx, *args), "Sync, transcribe and analyze")
+    probe = ctx.ws.json("work/probe.json", {})
+    analysis = ctx.ws.json("work/analysis.json", {})
+    return {
+        "durationS": round(probe.get("duration", 0), 2),
+        "warnings": probe.get("warnings", []),
+        "sync": probe.get("sync", {}),
+        "phrases": len(analysis.get("phrases", [])),
+        "candidates": len(analysis.get("candidates", [])),
+    }
+
+
+# ---------------------------------------------------------------- build: EDL + cut media + verify + QA
+def build(ctx: Context) -> dict[str, Any]:
+    st = state(ctx)
+    decisions = ctx.ws.json("work/decisions.json", {})
+    if not decisions.get("reviewed"):
+        raise StepFailed("Apply a keep list before building the cut")
+    o = ctx.job.options
+    ctx.progress(0.03, "Building the edit list")
+    ctx.run(vcut(ctx, "edl", ctx.ws.id), "Edit list")
+    ctx.progress(0.1, "Cutting camera and screen")
+    ctx.run(vcut(ctx, "render", ctx.ws.id), "Cut media")
+    ctx.progress(0.6, "Verifying frame counts, joins and sync")
+    verified = ctx.run(vcut(ctx, "verify", ctx.ws.id), "Verify", ok_codes=(0, 1)) == 0
+    warnings = [] if verified else ["Verification found problems; see the build log"]
+    if has_screen(st):
+        ctx.run(tool(ctx, "screen_sync_check", proj_arg(ctx)), "Screen sync check", ok_codes=(0, 1))
+    if o.get("qa", True):
+        ctx.progress(0.7, "Second-ears QA transcription")
+        ctx.run(vcut(ctx, "qa", ctx.ws.id, "--language", st.get("language") or "en"), "QA")
+    ctx.run(vcut(ctx, "transcript", ctx.ws.id), "Final transcript")
+    edl = ctx.ws.json("out/edl.json", {})
+    return {
+        "verified": verified,
+        "warnings": warnings,
+        "cutS": round(edl.get("out_s", 0), 2),
+        "sourceS": round(edl.get("source_s", 0), 2),
+        "segments": len(edl.get("segments", [])),
+    }
+
+
+# ---------------------------------------------------------------- visuals: face card, face drift, screen camera, auto-zoom, privacy
+def _privacy(ctx: Context, st: dict[str, Any]) -> int:
+    ctx.run(tool(ctx, "ocr_scan", proj_arg(ctx), "3"), "Privacy scan")
+    hits = ctx.ws.json("out/ocr_hits.json", [])
+    if not hits:
+        (ctx.ws.dir / "privacy_tracks.json").write_text("[]\n")
+        return 0
+    probe = ctx.ws.json("work/probe.json", {})
+    cfr = ctx.ws.work / "screen_cfr.mp4"
+    if cfr.exists():
+        video, offset = cfr, 0.0
+    else:
+        inputs = sorted((ctx.ws.dir / "inputs").glob("screen.*"))
+        if not inputs:
+            raise StepFailed("Screen recording is missing")
+        video, offset = inputs[0], float(probe.get("seek", {}).get("screen", 0.0))
+    windows: list[list[float]] = []
+    for h in sorted(hits, key=lambda x: x["src"]):
+        a, b = max(0.0, h["src"] - 3.5), h["src"] + 3.5
+        if windows and a <= windows[-1][1] + 1:
+            windows[-1][1] = max(windows[-1][1], b)
+        else:
+            windows.append([a, b])
+    boxes = ctx.ws.work / "ocr_boxes.json"
+    ctx.run(tool(ctx, "ocr_boxes", str(video), str(boxes), *[f"{a + offset:.2f}:{b + offset:.2f}" for a, b in windows]),
+            "Privacy boxes")
+    if offset:
+        data = json.loads(boxes.read_text())
+        for row in data:
+            row["t"] = round(row["t"] - offset, 2)
+        boxes.write_text(json.dumps(data, indent=2) + "\n")
+    ctx.run(tool(ctx, "privacy_tracks", proj_arg(ctx), str(boxes)), "Blur tracks")
+    return len(ctx.ws.json("privacy_tracks.json", []))
+
+
+def visuals(ctx: Context) -> dict[str, Any]:
+    st = state(ctx)
+    require(ctx, "out/edl.json", "Build the cut first")
+    o = ctx.job.options
+    mode = layout_mode(st)
+    screen = has_screen(st)
+    result: dict[str, Any] = {"mode": mode, "warnings": []}
+    (ctx.ws.work / "face_card.json").unlink(missing_ok=True)
+    base = composer.visuals_layout(ctx.ws.dir, mode)
+    atomic_write(ctx.ws.out / "layout.json", json.dumps(base, indent=2) + "\n")
+
+    if mode != "full" and o.get("face", True):
+        ctx.progress(0.05, "Framing the speaker")
+        args = [proj_arg(ctx)] + (["--keep-box"] if mode == "window" else [])
+        code = ctx.run(tool(ctx, "facecard", *args), "Face card", ok_codes=(0, 1))
+        card = (ctx.ws.json("out/layout.json", {}) or {}).get("card")
+        if card:
+            atomic_write(ctx.ws.work / "face_card.json", json.dumps(card, indent=2))
+            result["faceCard"] = card
+        if code:
+            result["warnings"].append("The face could not be centred reliably; check out/face_check.png")
+    if mode != "full" and o.get("faceTrack"):
+        ctx.progress(0.2, "Tracking speaker drift")
+        ctx.run(tool(ctx, "facetrack", proj_arg(ctx)), "Face drift")
+        result["faceKeys"] = len(ctx.ws.json("out/face_track.json", []))
+    if screen and mode == "window" and o.get("screenCamera", True):
+        for k, sub in enumerate(("track", "plan", "sheets")):
+            ctx.progress(0.3 + 0.1 * k, f"Screen camera: {sub}")
+            ctx.run(tool(ctx, "screencam", sub, str(ctx.ws.dir)), f"Screen camera {sub}")
+        result["shots"] = len(ctx.ws.json("work/cam2/shots.json", []))
+    if screen and mode == "classic" and o.get("autoZoom", True):
+        ctx.progress(0.6, "Auto-zoom on pointing phrases")
+        ctx.run(tool(ctx, "autozoom", ctx.ws.id), "Auto-zoom")
+        result["zooms"] = len((ctx.ws.json("out/layout_autozoom.json", {}) or {}).get("zooms", []))
+    if screen and o.get("privacy", True):
+        ctx.progress(0.7, "Scanning the screen for private data")
+        result["blurs"] = _privacy(ctx, st)
+    plan = ctx.ws.json("plan.json")
+    composed = compose_current(ctx, plan or {"layout": {"mode": mode}}, build_music=False)
+    result["warnings"] += composed["warnings"]
+    return result
+
+
+# ---------------------------------------------------------------- compose + render
+def _sfx_library(ctx: Context) -> dict:
+    sfx_dir = ctx.settings.projects / "_assets" / "sfx"
+    lib_file = sfx_dir / "library.json"
+    files = [p for p in sfx_dir.glob("*") if p.suffix.lower() in AUDIO_EXTS] if sfx_dir.exists() else []
+    if files and (not lib_file.exists() or max(f.stat().st_mtime for f in files) > lib_file.stat().st_mtime):
+        ctx.run(tool(ctx, "assets", "sfx"), "Index sound effects")
+    return json.loads(lib_file.read_text()) if lib_file.exists() else {}
+
+
+def music_track(settings, name: str) -> Path:
+    root = (settings.projects / "_assets" / "music").resolve()
+    path = (root / name).resolve()
+    if root not in path.parents or not path.is_file() or path.suffix.lower() not in AUDIO_EXTS:
+        raise EditError(f"Music track not found: {name}", 400)
+    return path
+
+
+def _music(ctx: Context, plan: dict, build_bed: bool) -> dict | None:
+    m = plan.get("music") or {}
+    name = m.get("file")
+    if not name:
+        return None
+    bed_file = ctx.ws.work / "music_bed.json"
+    edl_stamp = (ctx.ws.out / "edl.json").stat().st_mtime
+    bed = ctx.ws.json("work/music_bed.json")
+    fresh = bed and bed.get("track") == name and bed.get("edl") == edl_stamp and (ctx.ws.out / "music_bed.wav").exists()
+    if not fresh:
+        if not build_bed:
+            return None
+        track = music_track(ctx.settings, name)
+        ctx.run(tool(ctx, "assets", "music", ctx.ws.id, str(track), "--skip-intro", str(float(m.get("skipIntro") or 0))),
+                "Music bed")
+        log = ctx.job.log.read_text() if ctx.job.log else ""
+        found = re.findall(r'"music": (\{.*\})', log)
+        if not found:
+            raise StepFailed("Could not read the music bed result")
+        bed = {"track": name, "edl": edl_stamp, "music": json.loads(found[-1])}
+        atomic_write(bed_file, json.dumps(bed))
+    entry = dict(bed["music"])
+    if m.get("gainDb") is not None:
+        entry["gainDb"] = float(m["gainDb"])
+    return entry
+
+
+def images_for(media_roots: list[Path], plan: dict) -> dict[str, Path]:
+    """Project images the plan may show (`scene-image`), limited to files inside the media folders."""
+    out = {}
+    for key, value in (plan.get("images") or {}).items():
+        path = Path(str(value))
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(key)) and path.is_absolute() and within(path, media_roots) \
+                and path.resolve().is_file():
+            out[str(key)] = path.resolve()
+    return out
+
+
+def compose_current(ctx: Context, plan: dict, build_music: bool) -> dict[str, Any]:
+    st = state(ctx)
+    plan = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)}}
+    return composer.compose(ctx.ws.dir, plan, images=images_for(ctx.settings.media_roots, plan), music=_music(ctx, plan, build_music),
+                            sfx_library=_sfx_library(ctx))
+
+
+def _render_env(ctx: Context) -> None:
+    ctx.env.update(composer.theme_env(state(ctx).get("settings") or {}))
+
+
+def draft(ctx: Context) -> dict[str, Any]:
+    st = state(ctx)
+    require(ctx, "out/edl.json", "Build the cut first")
+    plan = ctx.ws.json("plan.json") or {"layout": {"mode": layout_mode(st)}}
+    plan = {**plan, "visuals": {**(plan.get("visuals") or {}), "faceTrack": False}}
+    ctx.progress(0.02, "Applying the plan")
+    composed = compose_current(ctx, plan, build_music=True)
+    _render_env(ctx)
+    n = len(st["outputs"]["drafts"]) + 1
+    name = f"{ctx.ws.id}_draft_r{n}.mp4"
+    ctx.progress(0.05, "Rendering the 720p draft")
+    ctx.run([ctx.settings.python, "pipeline/tools/hybrid_render.py", ctx.ws.id, "--draft", "--out", name], "720p draft")
+    return {"file": f"out/{name}", "round": n, "warnings": composed["warnings"], "durationS": composed["durationS"]}
+
+
+def final(ctx: Context) -> dict[str, Any]:
+    st = state(ctx)
+    require(ctx, "out/edl.json", "Build the cut first")
+    hd = ctx.job.options.get("resolution") == "1080p"
+    label = "1080p" if hd else "4K"
+    plan = ctx.ws.json("plan.json") or {"layout": {"mode": layout_mode(st)}}
+    ctx.progress(0.02, "Applying the plan")
+    composed = compose_current(ctx, plan, build_music=True)
+    _render_env(ctx)
+    ctx.progress(0.05, "Re-cutting the camera at full resolution")
+    ctx.run(vcut(ctx, "render", ctx.ws.id, "--only", "talking", "--talking-height", "1080" if hd else "0"),
+            "Full-resolution camera")
+    layout = ctx.ws.json("out/layout.json", {})
+    name = f"{ctx.ws.id}_final_{'1080p' if hd else '4k'}.mp4"
+    ctx.progress(0.2, f"Rendering the {label} master")
+    if layout.get("faceKeys") or layout.get("phoneRec"):
+        ctx.run(["bash", "pipeline/tools/render_chunks.sh", ctx.ws.id, "4000", "", "motion.json", name],
+                f"{label} master (chunked)", env={"REMOTION_SCALE": "1" if hd else "2"})
+    else:
+        ctx.run([ctx.settings.python, "pipeline/tools/hybrid_render.py", ctx.ws.id, "--out", name,
+                 *(["--hd"] if hd else [])], f"{label} master")
+    return {"file": f"out/{name}", "resolution": "1080p" if hd else "2160p", "warnings": composed["warnings"],
+            "durationS": composed["durationS"]}
+
+
+# ---------------------------------------------------------------- shorts
+def short(ctx: Context) -> dict[str, Any]:
+    st = state(ctx)
+    require(ctx, "out/transcript_cut.json", "Build the cut first")
+    o = ctx.job.options
+    sid = str(o.get("shortId") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", sid):
+        raise StepFailed("Short ids use letters, digits, '-' and '_'")
+    spec = o.get("spec") or {}
+    segments = [{"from": round(float(s["from"]), 3), "to": round(float(s["to"]), 3)} for s in spec.get("segments") or []]
+    segments = [s for s in segments if s["to"] - s["from"] >= 0.3]
+    total = sum(s["to"] - s["from"] for s in segments)
+    if not segments or total < 5 or total > 180:
+        raise StepFailed("A short needs 5-180 s of segments")
+    screen = has_screen(st)
+    shots = []
+    for s in spec.get("shots") or []:
+        layout = s.get("layout") if s.get("layout") in ("face", "split", "full") else "face"
+        shots.append({"from": float(s["from"]), "to": float(s["to"]), "layout": layout if screen else "face"})
+    if not shots:
+        shots = [{"from": 0, "to": 1e9, "layout": "face"}]
+    variant = "ig" if spec.get("variant") == "ig" else "yt"
+    props = {
+        "project": ctx.ws.id, "content": "auto", "segments": segments, "shots": shots,
+        "stops": [{k: float(z[k]) for k in ("t", "cx", "cy", "zoom")} for z in spec.get("stops") or []],
+        "badges": [{"from": float(b["from"]), "to": float(b["to"]), "label": str(b["label"])[:28]} for b in spec.get("badges") or []],
+        "audioSrc": "work/cut_master.wav", "faceSrc": "out/talking_cut.mp4", "variant": variant,
+        **({"endCard": str(spec["endCard"])[:40], "endSeconds": float(spec.get("endSeconds") or 3)} if spec.get("endCard") else {}),
+    }
+    folder = ctx.ws.dir / "shorts"
+    folder.mkdir(exist_ok=True)
+    props_file = folder / f"{sid}.json"
+    atomic_write(props_file, json.dumps(props, indent=2))
+    _render_env(ctx)
+    raw = ctx.ws.work / f"short_{sid}_raw.mov"
+    ctx.progress(0.05, "Rendering the vertical short")
+    ctx.run(["npx", "remotion", "render", "ShortV2", str(raw), "--codec=h264", "--audio-codec=pcm-16",
+             f"--gl={ctx.settings.remotion_gl}", f"--props={props_file}"], "Vertical short", cwd=ctx.settings.engine / "remotion")
+    dst = ctx.ws.out / f"short_{sid}.mp4"
+    ctx.run([ctx.settings.python, "-c", "import sys; from pathlib import Path; from vcut.master import master; "
+             "print(master(Path(sys.argv[1]), Path(sys.argv[2])))", str(raw), str(dst)], "Master to -14 LUFS")
+    raw.unlink(missing_ok=True)
+    return {"file": f"out/{dst.name}", "shortId": sid, "title": str(spec.get("title") or "")[:100], "durationS": round(total, 2)}
+
+
+# ---------------------------------------------------------------- stills for visual checks
+def stills(ctx: Context) -> dict[str, Any]:
+    require(ctx, "out/edl.json", "Build the cut first")
+    times = [float(t) for t in ctx.job.options.get("times") or []][:12]
+    if not times:
+        raise StepFailed("Pass the cut-timeline seconds to preview")
+    edl = ctx.ws.json("out/edl.json", {})
+    fps = edl.get("fps_float", 30)
+    last = max(0, edl.get("out_frames", 1) - 1)
+    frames = [f"{min(last, max(0, round(t * fps)))}:t{k:02d}" for k, t in enumerate(times)]
+    out = ctx.ws.work / "stills"
+    shutil.rmtree(out, ignore_errors=True)
+    _render_env(ctx)
+    props = json.dumps({"project": ctx.ws.id, "proxy": True})
+    ctx.run(["node", "stills.mjs", "Main", props, str(out), "0.5", *frames], "Preview stills", cwd=ctx.settings.engine / "remotion")
+    return {"files": [f"work/stills/t{k:02d}.png" for k in range(len(times))]}
+
+
+# ---------------------------------------------------------------- export next to the client's project
+def export(ctx: Context) -> dict[str, Any]:
+    o = ctx.job.options
+    st = state(ctx)
+    dest = Path(str(o.get("dest") or ""))
+    if not dest.is_absolute() or not within(dest, ctx.settings.export_roots):
+        raise StepFailed("Export folder is outside CLIPSE_EDITOR_EXPORT_ROOTS")
+    base = re.sub(r"[^A-Za-z0-9._ -]+", "-", str(o.get("basename") or ctx.ws.id)).strip(" .-")[:120] or ctx.ws.id
+    final_rec = st["outputs"].get("final")
+    if not final_rec:
+        raise StepFailed("Render the final video first")
+    src = ctx.ws.dir / final_rec["file"]
+    if not src.exists():
+        raise StepFailed("The final video is missing; render it again")
+    dest.mkdir(parents=True, exist_ok=True)
+
+    def place(source: Path | None, name: str, text: str | None = None) -> str:
+        target = dest / name
+        tmp = dest / f".{name}.part"
+        if text is not None:
+            tmp.write_text(text)
+        else:
+            assert source is not None
+            shutil.copyfile(source, tmp)
+        tmp.replace(target)
+        return str(target)
+
+    ctx.progress(0.1, "Copying the final video")
+    video = place(src, f"{base}.mp4")
+    tl = Timeline(ctx.ws.dir)
+    srt = place(None, f"{base}.srt", tl.srt())
+    chapters = tl.chapters(str(o.get("intro") or "Intro"))
+    chapter_txt = "\n".join(
+        f"{int(c['startSeconds']) // 60}:{int(c['startSeconds']) % 60:02d} {c['title']}" for c in chapters
+    ) + "\n"
+    chapters_file = place(None, f"{base}.chapters.txt", chapter_txt) if len(chapters) > 1 else None
+    shorts = []
+    for sid, rec in (st["outputs"].get("shorts") or {}).items():
+        if sid in (o.get("shorts") or []) and (ctx.ws.dir / rec["file"]).exists():
+            shorts.append({"shortId": sid, "title": rec.get("title", ""),
+                           "path": place(ctx.ws.dir / rec["file"], f"{base}.short-{sid}.mp4")})
+    return {
+        "video": video, "srt": srt, "chapters": chapters, "chaptersFile": chapters_file,
+        "chapterProblems": youtube_chapter_problems(chapters, tl.final_s) if len(chapters) > 1 else [],
+        "language": st.get("language") or "en", "shorts": shorts, "durationS": round(tl.final_s, 2),
+    }
+
+
+STEPS = {
+    "prepare": prepare,
+    "build": build,
+    "visuals": visuals,
+    "draft": draft,
+    "final": final,
+    "short": short,
+    "stills": stills,
+    "export": export,
+}
