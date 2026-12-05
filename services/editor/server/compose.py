@@ -7,7 +7,9 @@ blurs come from the `visuals` stage and are merged in here, so re-applying a pla
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -171,8 +173,104 @@ def visuals_layout(project_dir: Path, mode: str) -> dict:
     return layout
 
 
+BROLL_STYLES = ("cover", "inset", "side")
+MAX_BROLLS = 60
+MIN_BROLL_PIECE_S = 1.2
+
+
+def _duration(path: Path) -> float:
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                         capture_output=True, text=True).stdout.strip()
+    try:
+        return float(out)
+    except ValueError:
+        return 0.0
+
+
+def _aspect(path: Path) -> float:
+    """Display aspect ratio (width / height, rotation applied) of a video's first stream; 16:9 if unknown."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=width,height:stream_side_data=rotation", "-of", "json", str(path)],
+                         capture_output=True, text=True).stdout
+    try:
+        stream = json.loads(out)["streams"][0]
+        w, h = int(stream["width"]), int(stream["height"])
+        rot = next((abs(int(d.get("rotation", 0))) for d in stream.get("side_data_list", []) if "rotation" in d), 0)
+        if rot in (90, 270):
+            w, h = h, w
+        return round(w / h, 4) if w and h else 16 / 9
+    except (KeyError, IndexError, ValueError, json.JSONDecodeError):
+        return 16 / 9
+
+
+def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Path], warnings: list[str]
+                   ) -> tuple[list[dict], list[dict]]:
+    """Plan `brolls` -> timed layout segments (one per clip, sharing the range in order) + clip-preparation jobs.
+
+    Each job cuts exactly the shown stretch of a clip, converted and graded like the camera (HDR tone mapping + the
+    clip's own grade) and held on its last frame when the clip is shorter (`tools/broll_prep.py`). The file name
+    hashes everything that affects the pixels, so renders never reuse a stale clip.
+    """
+    from . import color as camera_color  # local: keeps compose importable without the colour store
+
+    segments: list[dict] = []
+    jobs: list[dict] = []
+    durations: dict[str, float] = {}
+    aspects: dict[str, float] = {}
+    taken: list[tuple[float, float]] = []
+    for n, b in enumerate((plan.get("brolls") or [])[:MAX_BROLLS]):
+        bid = re.sub(r"[^A-Za-z0-9_-]", "", str(b.get("id") or f"B{n + 1}"))[:40] or f"B{n + 1}"
+        style = b.get("style") if b.get("style") in BROLL_STYLES else "cover"
+        try:
+            a, z = anchors.ordered(anchors.word(b["from"]), anchors.word(b["to"], last=True))
+        except (PlanError, KeyError) as e:
+            warnings.append(f"b-roll {bid}: {e}")
+            continue
+        t0 = max(0.0, p.T(a) - 0.06)
+        t1 = min(p.END, p.E(z) + 0.22)
+        if any(t0 < e1 and s0 < t1 for s0, e1 in taken):
+            warnings.append(f"b-roll {bid}: overlaps another b-roll, skipped")
+            continue
+        picks = []
+        for c in (b.get("clips") or [])[:8]:
+            c = c if isinstance(c, dict) else {"clip": c}
+            src = clips.get(str(c.get("clip")))
+            if src is None:
+                warnings.append(f"b-roll {bid}: clip '{c.get('clip')}' was not provided, skipped")
+                continue
+            picks.append((src, c.get("start")))
+        if not picks:
+            continue
+        # Never cut a clip shorter than MIN_BROLL_PIECE_S: drop the extra clips instead.
+        picks = picks[:max(1, int((t1 - t0) // MIN_BROLL_PIECE_S))]
+        if t1 - t0 < 0.8:
+            warnings.append(f"b-roll {bid}: range is shorter than 0.8 s, skipped")
+            continue
+        taken.append((t0, t1))
+        slot = (t1 - t0) / len(picks)
+        for k, (src, start) in enumerate(picks):
+            dur = durations.setdefault(str(src), _duration(src))
+            room = max(0.0, dur - slot)
+            try:
+                s0 = min(room, max(0.0, float(start)))
+            except (TypeError, ValueError):
+                s0 = room / 2  # the middle of a clip is usually steadier than its first second
+            color = camera_color.stored(src) or {}
+            digest = hashlib.sha1(json.dumps([str(src), round(s0, 3), round(slot, 3), color, p.edl["fps"]],
+                                             sort_keys=True).encode()).hexdigest()[:10]
+            rel = f"media/broll/{bid}_{k}_{digest}.mp4"
+            jobs.append({"src": str(src), "dst": rel, "start": round(s0, 3), "duration": round(slot, 3),
+                         "color": color})
+            segments.append({"from": round(t0 + k * slot, 3), "to": round(t0 + (k + 1) * slot, 3), "src": rel,
+                             "style": style, "group": bid, "first": k == 0, "last": k == len(picks) - 1,
+                             "aspect": aspects.setdefault(str(src), _aspect(src)),
+                             **({"note": str(b["note"])[:120]} if b.get("note") else {})})
+    return segments, jobs
+
+
 def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = None,
-            music: dict | None = None, sfx_library: dict | None = None) -> dict:
+            music: dict | None = None, sfx_library: dict | None = None,
+            broll_clips: dict[str, Path] | None = None) -> dict:
     """Write `out/motion.json` + `out/layout.json` for `plan`. Returns `{"warnings": [...], "items": n, ...}`."""
     project_dir = Path(project_dir)
     p = Plan(project_dir)
@@ -246,6 +344,12 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         p.add_item(id=iid, type=kind, **p.span(a, b), **fields, **extra, **({"sfx": sfx} if sfx else {}),
                    **({"note": str(item["note"])[:120]} if item.get("note") else {}))
 
+    # B-roll
+    layout["brolls"], broll_jobs = compose_brolls(p, anchors, plan, broll_clips or {}, warnings)
+    jobs_file = project_dir / "out/broll_jobs.json"
+    jobs_file.parent.mkdir(exist_ok=True)
+    jobs_file.write_text(json.dumps(broll_jobs, indent=1) + "\n")
+
     # Chapter cards
     chapters = []
     first = p.order[0]
@@ -295,6 +399,7 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         "items": len(motion["items"]),
         "chapters": len(chapter_list),
         "fullRanges": len(layout_out.get("full", [])),
+        "brolls": len({b["group"] for b in layout_out.get("brolls", [])}),
         "mode": mode,
         "durationS": round(p.END + seconds * len(chapter_list), 2),
     }

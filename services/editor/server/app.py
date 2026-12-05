@@ -23,7 +23,7 @@ from .catalog import catalog, valid_font
 from .compose import compose
 from .config import settings
 from .jobs import Job, Runner
-from .steps import AUDIO_EXTS, STEPS, has_screen, images_for, layout_mode
+from .steps import AUDIO_EXTS, STEPS, broll_clips_for, has_screen, images_for, layout_mode
 from .timeline import Timeline
 from .workspace import (EditError, Workspace, atomic_write, bump, checked_media, link_inputs, new_state, now,
                         stage_done, stage_failed, stage_view)
@@ -368,11 +368,35 @@ def put_plan(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
         resolved = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)}}
         lib_file = settings.projects / "_assets/sfx/library.json"
         result = {**compose(w.dir, resolved, images=images_for(settings.media_roots, resolved),
-                            sfx_library=json.loads(lib_file.read_text()) if lib_file.exists() else {}), "applied": True}
+                            sfx_library=json.loads(lib_file.read_text()) if lib_file.exists() else {},
+                            broll_clips=broll_clips_for(settings.media_roots, resolved)), "applied": True}
         atomic_write(w.work / "plan_result.json", json.dumps(result, indent=2))
     w.update(lambda s: bump(s, "plan"))
     return result
 
+
+
+# ---------------------------------------------------------------- b-roll picks
+@app.get("/edits/{edit_id}/broll-picks", dependencies=[Depends(authorized)])
+def get_broll_picks(edit_id: str) -> dict[str, Any]:
+    """Clips chosen for each b-roll request (keyed by the client's request key), in show order."""
+    return ws(edit_id).json("broll_picks.json", {}) or {}
+
+
+@app.put("/edits/{edit_id}/broll-picks", dependencies=[Depends(authorized)])
+def put_broll_picks(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    w = ws(edit_id)
+    w.load()
+    picks = body.get("picks")
+    if not isinstance(picks, dict):
+        raise EditError("Send {picks: {key: [paths]}}", 400)
+    clean: dict[str, list[str]] = {}
+    for k, paths in list(picks.items())[:200]:
+        if not isinstance(paths, list):
+            continue
+        clean[str(k)[:200]] = [str(checked_media(str(p), settings.media_roots)) for p in paths[:8]]
+    atomic_write(w.dir / "broll_picks.json", json.dumps(clean, indent=1, ensure_ascii=False))
+    return clean
 
 
 # ---------------------------------------------------------------- per-file colour

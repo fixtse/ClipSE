@@ -64,3 +64,13 @@ def test_delete_keeps_the_original_recordings(client, project):
     assert client.delete("/edits/demo").status_code == 200
     assert (media / "talking.mp4").read_bytes() == b"fake"
     assert not (project["projects"] / "demo").exists()
+
+
+def test_broll_picks_are_saved_and_limited_to_media(client, project):
+    media = project["media"]
+    assert client.put("/edits/demo", json={"inputs": {"talking": str(media / "talking.mp4")}}).status_code == 200
+    assert client.get("/edits/demo/broll-picks").json() == {}
+    saved = client.put("/edits/demo/broll-picks", json={"picks": {"s1:close-up": [str(media / "screen.mp4")]}})
+    assert saved.status_code == 200 and saved.json() == {"s1:close-up": [str(media / "screen.mp4")]}
+    assert client.get("/edits/demo/broll-picks").json()["s1:close-up"] == [str(media / "screen.mp4")]
+    assert client.put("/edits/demo/broll-picks", json={"picks": {"x": ["/etc/passwd"]}}).status_code == 400

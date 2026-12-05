@@ -250,11 +250,30 @@ def images_for(media_roots: list[Path], plan: dict) -> dict[str, Path]:
     return out
 
 
+VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts", ".m2ts"}
+
+
+def broll_clips_for(media_roots: list[Path], plan: dict) -> dict[str, Path]:
+    """B-roll video clips the plan may show (`brollClips`), limited to video files inside the media folders."""
+    out = {}
+    for key, value in (plan.get("brollClips") or {}).items():
+        path = Path(str(value))
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(key)) and path.is_absolute() and within(path, media_roots) \
+                and path.suffix.lower() in VIDEO_EXTS and path.resolve().is_file():
+            out[str(key)] = path.resolve()
+    return out
+
+
 def compose_current(ctx: Context, plan: dict, build_music: bool) -> dict[str, Any]:
     st = state(ctx)
     plan = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)}}
-    return composer.compose(ctx.ws.dir, plan, images=images_for(ctx.settings.media_roots, plan), music=_music(ctx, plan, build_music),
-                            sfx_library=_sfx_library(ctx))
+    composed = composer.compose(ctx.ws.dir, plan, images=images_for(ctx.settings.media_roots, plan),
+                                music=_music(ctx, plan, build_music), sfx_library=_sfx_library(ctx),
+                                broll_clips=broll_clips_for(ctx.settings.media_roots, plan))
+    if ctx.ws.json("out/broll_jobs.json", []):
+        ctx.progress(0.03, "Preparing b-roll clips")
+        ctx.run([ctx.settings.python, "pipeline/tools/broll_prep.py", ctx.ws.id], "B-roll clips")
+    return composed
 
 
 def _color_env(ctx: Context) -> None:

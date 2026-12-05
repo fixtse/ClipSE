@@ -9,13 +9,13 @@ import {
   OffthreadVideo,
   Sequence,
   spring,
-  staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
 import { CameraCrop, Card, FaceContext } from "./lib/camera";
 import { CutWord, Edl, loadEdl, projectFile } from "./lib/edl";
 import { MotionLayer, presence, reframe, scenePresence, SfxLib, SfxTrack } from "./motion/MotionLayer";
+import { BrollLayer, BrollSegment } from "./motion/broll";
 import { DemoClip, DemoPanel, PhoneClip, PhoneLayer, phonesReframe } from "./motion/phones";
 import { ACCENT, ACCENT_RGB, CANVAS_BG, EDGE_GRADIENT } from "./motion/theme";
 import { isScene, MotionPlan, resolvePlan } from "./motion/types";
@@ -51,7 +51,7 @@ export type Layout = {
   }[];
   phones?: PhoneClip[];
   demos?: DemoClip[];
-  brolls?: { from: number; to: number; src: string; srcStart?: number; note?: string }[];
+  brolls?: BrollSegment[];
   audioClips?: { from: number; to: number; src: string; srcStart?: number; gainDb?: number; note?: string }[];
   blurs?: { from: number; to: number; x: number; y: number; w: number; h: number; note?: string }[];
   screenAspect?: number;
@@ -250,7 +250,6 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
       .map((it) => ({ from: it.from as number, to: it.to as number })),
   ];
   const full = fullRanges.find((r) => t >= r.from && t < r.to);
-  const broll = (layout.brolls ?? []).find((r) => t >= r.from && t < r.to);
   const image = full ? undefined : (layout.images ?? []).find((r) => t >= r.from && t < r.to);
   const demo = full || image ? undefined : (layout.demos ?? []).find((r) => t >= r.from && t < r.to);
   const zr = full || image || demo ? undefined : (layout.zooms ?? []).find((r) => t >= r.from && t < r.to);
@@ -346,15 +345,8 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
           ))
         : null}
       {plan && !silent ? <SfxTrack plan={plan} sfxLib={sfxLib} /> : null}
-      {broll ? (
-        <Sequence from={Math.round(broll.from * fps)} durationInFrames={Math.round((broll.to - broll.from) * fps)} layout="none">
-          <OffthreadVideo
-            muted
-            src={staticFile(broll.src)}
-            startFrom={Math.round((broll.srcStart ?? 0) * fps)}
-            style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
-          />
-        </Sequence>
+      {layout.brolls?.length ? (
+        <BrollLayer brolls={layout.brolls} resolve={(s) => projectFile(project, s)} talking={talking} faceX={card.faceX} />
       ) : null}
     </>
   );

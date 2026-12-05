@@ -96,3 +96,42 @@ def test_any_google_font_family_reaches_the_renderer():
     assert theme_env({"font": "  Bebas   Neue "})["REMOTION_FONT"] == "Bebas Neue"
     assert "REMOTION_FONT" not in theme_env({"font": "Evil\"; url(x)"})
     assert valid_font("") is None and valid_font(3) is None
+
+
+def test_brolls_share_their_range_across_clips_and_hash_their_inputs(project, tmp_path):
+    import shutil
+    import subprocess
+
+    import pytest
+    if not shutil.which("ffprobe"):
+        pytest.skip("needs ffmpeg")
+    from server.compose import compose
+    kept = list(range(0, 31))
+    ws, words = setup(project, kept)
+    clip = project["media"] / "broll.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:d=4", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", str(clip)], check=True)
+    plan = {
+        "layout": {"mode": "full"},
+        "brolls": [
+            {"id": "B1", "style": "inset", "from": {"w": 8}, "to": {"w": 17}, "clips": [{"clip": "c1"}, {"clip": "c1", "start": 99}]},
+            {"id": "B2", "style": "sideways", "from": {"w": 12}, "to": {"w": 14}, "clips": ["c1"]},
+            {"id": "B3", "from": {"w": 20}, "to": {"w": 27}, "clips": ["nope"]},
+            {"id": "B4", "from": {"w": 21}, "to": {"w": 27}, "clips": ["c1"], "note": "hide the retakes"},
+        ],
+    }
+    result = compose(ws.dir, plan, broll_clips={"c1": clip})
+    layout = json.loads((ws.out / "layout.json").read_text())
+    jobs = json.loads((ws.out / "broll_jobs.json").read_text())
+    pieces = layout["brolls"]
+    assert [p["group"] for p in pieces] == ["B1", "B1", "B4"] and result["brolls"] == 2
+    assert pieces[0]["style"] == "inset" and pieces[0]["first"] and not pieces[0]["last"] and pieces[1]["last"]
+    assert pieces[0]["to"] == pieces[1]["from"], "clips of one request share its range back to back"
+    assert pieces[2]["style"] == "cover" and pieces[2]["note"] == "hide the retakes"
+    assert pieces[0]["aspect"] == round(320 / 180, 4)
+    assert len(jobs) == 3 and all(j["dst"].startswith("media/broll/") for j in jobs)
+    slot = jobs[1]["duration"]
+    assert jobs[1]["start"] == round(max(0.0, 4 - slot), 3), "a start past the end is clamped"
+    assert jobs[0]["dst"] != jobs[1]["dst"]
+    joined = " ".join(result["warnings"])
+    assert "overlaps" in joined and "'nope' was not provided" in joined

@@ -125,6 +125,16 @@ PAUSE_KINDS = {
 }
 
 
+BROLL_STYLES = {
+    "cover": "b-roll fills the frame and replaces the talking head (best over stretches with many jump cuts: "
+             "it hides them; also for wide shots, product close-ups and anything that needs the whole screen)",
+    "inset": "b-roll fills the frame and the talking head shrinks to a corner card (the speaker's face still "
+             "matters: reactions, explanations while showing something)",
+    "side": "b-roll in a large panel with the talking head beside it (comparisons, vertical or detailed footage, "
+            "showing and talking at once on a steady take)",
+}
+
+
 def catalog() -> dict:
     return {
         "graphics": GRAPHICS,
@@ -132,5 +142,6 @@ def catalog() -> dict:
         "fonts": FONTS,
         "pauseKinds": PAUSE_KINDS,
         "anchors": ANCHOR_HELP,
+        "brollStyles": BROLL_STYLES,
         "chapterStyles": {"A": "blurred freeze-frame card", "B": "typographic card on the canvas"},
     }
