@@ -331,6 +331,60 @@ def put_keeps(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
     return {**result, "pauses": dec.pause_candidates(ws(edit_id))}
 
 
+# Cuts made from the live editor, with undo/redo: each change stores the keep list it replaced
+# (`work/cut_history.json`), so an undo restores exactly the previous cut, across reloads too.
+def _keep_snapshot(w: Workspace) -> dict[str, Any]:
+    v = dec.view(w)
+    return {"keeps": v["keeps"], "speeds": v["speeds"], "moves": v["moves"]}
+
+
+def _cut_history(w: Workspace) -> dict[str, list]:
+    h = w.json("work/cut_history.json", {}) or {}
+    return {"undo": list(h.get("undo") or []), "redo": list(h.get("redo") or [])}
+
+
+def _save_cut_history(w: Workspace, h: dict[str, list]) -> dict[str, int]:
+    h = {"undo": h["undo"][-30:], "redo": h["redo"][-30:]}
+    atomic_write(w.work / "cut_history.json", json.dumps(h))
+    return {"undo": len(h["undo"]), "redo": len(h["redo"])}
+
+
+@app.get("/edits/{edit_id}/cut-history", dependencies=[Depends(authorized)])
+def get_cut_history(edit_id: str) -> dict[str, int]:
+    h = _cut_history(ws(edit_id))
+    return {"undo": len(h["undo"]), "redo": len(h["redo"])}
+
+
+@app.put("/edits/{edit_id}/remove-words", dependencies=[Depends(authorized)])
+def put_remove_words(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Drop the given source words from the keep list (a cut made from the live editor); rebuild to apply."""
+    drop = {int(i) for i in body.get("words") or []}
+    if not drop:
+        raise EditError("Pick the words to remove", 400)
+    w = ws(edit_id)
+    before = _keep_snapshot(w)
+    result = _decide(edit_id, lambda ws_: dec.remove_words(ws_, drop))
+    h = _cut_history(w)
+    return {**result, "history": _save_cut_history(w, {"undo": [*h["undo"], before], "redo": []})}
+
+
+@app.post("/edits/{edit_id}/cut-history/{direction}", dependencies=[Depends(authorized)])
+def step_cut_history(edit_id: str, direction: str) -> dict[str, Any]:
+    """Undo or redo the last live-editor cut: restore the keep list it replaced (rebuild to apply)."""
+    if direction not in ("undo", "redo"):
+        raise EditError("Direction must be undo or redo", 400)
+    w = ws(edit_id)
+    h = _cut_history(w)
+    other = "redo" if direction == "undo" else "undo"
+    if not h[direction]:
+        raise EditError(f"Nothing to {direction}", 400)
+    target = h[direction].pop()
+    current = _keep_snapshot(w)
+    result = _decide(edit_id, lambda ws_: dec.apply_keeps(ws_, target))
+    h[other].append(current)
+    return {**result, "history": _save_cut_history(w, h)}
+
+
 @app.get("/edits/{edit_id}/pauses", dependencies=[Depends(authorized)])
 def get_pauses(edit_id: str) -> list[dict[str, Any]]:
     return dec.pause_candidates(ws(edit_id))

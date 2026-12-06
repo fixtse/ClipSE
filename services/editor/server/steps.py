@@ -157,6 +157,16 @@ def build(ctx: Context) -> dict[str, Any]:
         # instead of leaving the visuals stage stale after every rebuild.
         ctx.progress(0.95, "Laying out the camera for the new cut")
         extra["visuals"] = visuals(ctx)
+    plan = ctx.ws.json("plan.json")
+    if isinstance(plan, dict) and plan:
+        # Graphics, chapters and b-roll are anchored on spoken (source) words, so the saved plan follows the new cut:
+        # recompose it now, and the live preview shows the rebuilt edit with everything in place.
+        ctx.progress(0.97, "Fitting the graphics to the new cut")
+        try:
+            composed = compose_current(ctx, plan, build_music=False)
+            warnings += [f"Plan: {x}" for x in composed.get("warnings", [])][:10]
+        except Exception as e:  # noqa: BLE001 - a plan problem must not fail the cut
+            warnings.append(f"Plan not refitted: {e}")
     return {
         **extra,
         "verified": verified,
