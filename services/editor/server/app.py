@@ -357,6 +357,8 @@ def get_cut(edit_id: str) -> dict[str, Any]:
         "qa": w.text("out/qa.md", 60_000),
         "qaHeard": w.text("out/qa_heard.md", 200_000),
         "qaSpots": _qa_spots(w),
+        # Every word of the cut with its source index and time in the cut, to find and fix any spot by hand.
+        "words": [{"i": x["src_i"], "w": x["w"], "t": round(x["start"], 2)} for x in tl.words],
         # Same as preview-info's `version`: the browser keeps one copy of the proxy per build.
         "proxyVersion": int(p.stat().st_mtime) if (p := w.out / "proxy" / "talking_cut.mp4").exists() else 0,
     }

@@ -200,6 +200,10 @@ def build_edl(project: Project) -> dict:
             kind = "comma"
         if kind == "keep" and adjacent:
             continue
+        # Spoken numbers ("two hundred and fifty five" -> "255") are one token the aligner can't time: it squeezes the
+        # word and its tail ("five") lands in what looks like the pause after it. Never trim next to a number.
+        if adjacent and (any(c.isdigit() for c in words[a]["w"]) or any(c.isdigit() for c in words[b]["w"])):
+            continue
         pa = pauses.after(a)
         pb = pauses.after(b - 1)
         tight_a, tight_b = pa is None, pb is None
