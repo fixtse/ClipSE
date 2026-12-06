@@ -461,7 +461,8 @@ def broll_clips_for(media_roots: list[Path], plan: dict) -> dict[str, Path]:
 
 def compose_current(ctx: Context, plan: dict, build_music: bool) -> dict[str, Any]:
     st = state(ctx)
-    plan = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)}}
+    plan = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)},
+            "members": st.get("members") or []}
     composed = composer.compose(ctx.ws.dir, plan, images=images_for(ctx.settings.media_roots, plan),
                                 music=_music(ctx, plan, build_music), sfx_library=_sfx_library(ctx),
                                 broll_clips=broll_clips_for(ctx.settings.media_roots, plan))

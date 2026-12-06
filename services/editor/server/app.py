@@ -232,6 +232,12 @@ def put_edit(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
             st["language"] = str(body["language"])[:8]
         if body.get("names") is not None:
             st["names"] = [str(n)[:80] for n in body["names"]][:200]
+        if body.get("members") is not None:
+            # The creator's active members' credit names (from Fixtse), for `member-credits` graphics.
+            members = [str(n).strip()[:40] for n in body["members"] if str(n).strip()][:400]
+            if members != st.get("members"):
+                st["members"] = members
+                bump(st, "plan")
         if body.get("scriptTerms") is not None:
             st["scriptTerms"] = [str(n)[:80] for n in body["scriptTerms"]][:200]
         if body.get("settings") is not None:

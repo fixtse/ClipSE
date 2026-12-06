@@ -280,6 +280,13 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
                     warnings.append(f"{item.get('id')}: step anchor: {e}")
             steps.append(entry)
         fields["steps"] = steps
+    if kind == "member-credits":
+        names = [str(n).strip()[:40] for n in (ctx.get("members") or []) if str(n).strip()][:400]
+        if not names:
+            warnings.append(f"{item.get('id')}: no member names (connect Fixtse in Settings), skipped")
+            return None
+        fields["names"] = names
+        fields["title"] = str(fields.get("title") or "")[:40] or None
     if kind == "popup-list":
         fields["items"] = _anchored_entries(anchors, fields.get("items"), 6, 60, item, warnings)
         if len(fields["items"]) < 2:
@@ -459,7 +466,7 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
     p = Plan(project_dir)
     anchors = Anchors(p)
     warnings: list[str] = []
-    ctx = {"images": images or {}}
+    ctx = {"images": images or {}, "members": plan.get("members") or []}
     library = sfx_library or {}
     sfx_cfg = plan.get("sfx") or {}
     auto_sfx = sfx_cfg.get("enabled", True) and sfx_cfg.get("auto", True)
@@ -510,6 +517,9 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
     intro = _auto_name_tag(p, plan)
     if intro:
         plan = {**plan, "items": [intro, *(plan.get("items") or [])]}
+    credits = _auto_member_credits(p, plan)
+    if credits:
+        plan = {**plan, "items": [*(plan.get("items") or []), credits]}
     for n, item in enumerate((plan.get("items") or [])[:MAX_ITEMS]):
         kind = str(item.get("type", ""))
         iid = str(item.get("id") or f"G{n + 1}")[:40]
@@ -621,6 +631,42 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         "mode": mode,
         "durationS": round(p.END + seconds * len(chapter_list), 2),
     }
+
+
+# Phrases that thank the channel's members (English and Spanish), as runs of cut words.
+MEMBER_PHRASES = [
+    ("amazing", "people"), ("awesome", "people"), ("wonderful", "people"), ("incredible", "people"),
+    ("my", "members"), ("our", "members"), ("channel", "members"), ("my", "supporters"), ("my", "patrons"),
+    ("gente", "increíble"), ("personas", "increíbles"), ("mis", "miembros"), ("los", "miembros"),
+]
+
+
+def member_credits_seconds(n: int) -> float:
+    """How long the credits stay up: long enough to read a scrolling list, never more than 16 s."""
+    return min(16.0, max(7.0, 4.0 + 0.35 * n))
+
+
+def _auto_member_credits(p: "Plan", plan: dict) -> dict | None:
+    """`member-credits` where the creator thanks their members ("all these amazing people"), when the editor has the
+    members' names and the plan has none (or did not turn them off with `"memberCredits": false`)."""
+    members = plan.get("members") or []
+    items = plan.get("items") or []
+    if not members or plan.get("memberCredits") is False or any((it or {}).get("type") == "member-credits" for it in items):
+        return None
+    cut = p.cut
+    norm = [w["w"].lower().strip(",.!?\"'“”¡¿") for w in cut]
+    for k in range(len(cut) - 1):
+        if (norm[k], norm[k + 1]) not in MEMBER_PHRASES:
+            continue
+        # Start at "all these amazing people" / "todas estas personas increíbles" when that is how it is said.
+        while k > 0 and norm[k - 1] in ("all", "these", "this", "those", "todas", "todos", "estas", "estos", "esta"):
+            k -= 1
+        start = cut[k]["start"]
+        end_t = start + member_credits_seconds(len(members))
+        last = next((j for j in range(k + 1, len(cut)) if cut[j]["end"] >= end_t), len(cut) - 1)
+        return {"id": "auto-member-credits", "type": "member-credits", "from": {"w": cut[k]["src_i"]},
+                "to": {"w": cut[last]["src_i"]}, "side": "right"}
+    return None
 
 
 def _auto_name_tag(p: "Plan", plan: dict) -> dict | None:

@@ -102,6 +102,14 @@ GRAPHICS: list[dict] = [
         },
     },
     {
+        "type": "member-credits",
+        "kind": "side",
+        "description": "Thank-you credits: the channel's active members' names scroll up beside the speaker while they "
+                       "thank their members or supporters (\"all these amazing people\"). The names are filled in "
+                       "automatically; never list them. Use once, 8-15 s long.",
+        "fields": {"side": "left | right", "title": "string? max 40 chars, default 'Thank you, members!'"},
+    },
+    {
         "type": "popup-list",
         "kind": "side",
         "description": "Pop-up card listing things as the speaker names them: each item pops in at its own word with a "

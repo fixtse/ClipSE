@@ -2,6 +2,7 @@ import React from "react";
 import { MotionItem } from "../types";
 import { CalloutSample } from "./CalloutSample";
 import { LowerThird } from "./LowerThird";
+import { MemberCredits } from "./MemberCredits";
 import { NameTag } from "./NameTag";
 import { PopupList } from "./PopupList";
 import { Question } from "./Question";
@@ -38,6 +39,7 @@ export const GRAPHICS: Record<string, React.FC<{ item: MotionItem }>> = {
   tally: Tally,
   question: Question,
   subscribe: Subscribe,
+  "member-credits": MemberCredits,
 };
 
 /** Overlays that bring their own card and need no darkening shade behind them. */
