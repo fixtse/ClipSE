@@ -113,8 +113,24 @@ class Anchors:
                 raise PlanError(str(e)) from None
         raise PlanError(f"invalid anchor {ref!r}")
 
+    def entry(self, ref: Any, text: str) -> int:
+        """Anchor of a list line / step: when its word was cut (the plan was made on an earlier cut), the kept word
+        nearest to it that says the line's first word ("ONX2432G028"), so the line still appears as it is spoken."""
+        if isinstance(ref, dict) and "w" in ref and int(ref["w"]) not in self.p.words:
+            want = _norm_word(text.split()[0]) if text.split() else ""
+            if len(want) >= 3:
+                idx = int(ref["w"])
+                near = [s for s in self.p.order if abs(s - idx) <= 60 and _norm_word(self.p.words[s]["w"]) == want]
+                if near:
+                    return min(near, key=lambda s: abs(s - idx))
+        return self.word(ref)
+
     def ordered(self, a: int, b: int) -> tuple[int, int]:
         return (a, b) if self.pos[a] <= self.pos[b] else (b, a)
+
+
+def _norm_word(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
 def image_aspect(path: Path) -> float:
@@ -156,7 +172,7 @@ def _anchored_entries(anchors: Anchors, raw: Any, limit: int, length: int, item:
         row = {"text": str(entry["text"]).strip()[:length]}
         if entry.get("at") is not None:
             try:
-                row["at"] = anchors.p.W(anchors.word(entry["at"]))
+                row["at"] = anchors.p.W(anchors.entry(entry["at"], row["text"]))
             except PlanError as e:
                 warnings.append(f"{item.get('id')}: item anchor: {e}")
         out.append(row)
@@ -224,7 +240,7 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
             entry = {"text": str(line["text"])[:60], **({"accent": True} if line.get("accent") else {})}
             if line.get("at") is not None:
                 try:
-                    entry["at"] = p.W(anchors.word(line["at"]))
+                    entry["at"] = p.W(anchors.entry(line["at"], entry["text"]))
                 except PlanError as e:
                     warnings.append(f"{item.get('id')}: line anchor: {e}")
             lines.append(entry)
@@ -240,7 +256,7 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
             entry = {"text": str(step["text"])[:80]}
             if step.get("at") is not None:
                 try:
-                    entry["at"] = p.W(anchors.word(step["at"]))
+                    entry["at"] = p.W(anchors.entry(step["at"], entry["text"]))
                 except PlanError as e:
                     warnings.append(f"{item.get('id')}: step anchor: {e}")
             steps.append(entry)
@@ -490,6 +506,12 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         fields = _fields(anchors, {**item, "id": iid}, kind, ctx, warnings)
         if fields is None:
             continue
+        # Keep the graphic up until its last line / item / step has been said (and shown for a moment).
+        nested = [e.get("at") for key in ("lines", "items", "steps") for e in (fields.get(key) or [])
+                  if isinstance(e, dict) and isinstance(e.get("at"), dict)]
+        last_at = max((e["w"] for e in nested if e["w"] in anchors.pos), key=lambda w: anchors.pos[w], default=None)
+        if last_at is not None and anchors.pos[last_at] + 3 > anchors.pos[b]:
+            b = p.order[min(len(p.order) - 1, anchors.pos[last_at] + 3)]
         extra = {"fullscreen": True} if kind in SIDE_TYPES else {}
         sfx = _sfx(anchors, {**item, "id": iid}, library, warnings)
         if not item.get("sfx") and auto_sfx:
