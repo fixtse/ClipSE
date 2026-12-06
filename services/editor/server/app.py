@@ -77,7 +77,11 @@ def on_finish(job: Job, w: Workspace, error: Exception | None) -> None:
             stage_done(st, "prepare", result=r)
             bump(st, "decisions")  # analysis rewrote work/decisions.json
         elif job.step == "build":
+            visuals = r.pop("visuals", None) if isinstance(r, dict) else None
             stage_done(st, "build", result=r)
+            if visuals is not None:  # no screen recording: the build also refreshed the visuals
+                stage_done(st, "visuals", result=visuals)
+                bump(st, "visuals")
         elif job.step == "visuals":
             stage_done(st, "visuals", result=r)
             bump(st, "visuals")

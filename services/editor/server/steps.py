@@ -151,7 +151,14 @@ def build(ctx: Context) -> dict[str, Any]:
         ctx.run(vcut(ctx, "qa", ctx.ws.id, "--language", st.get("language") or "en"), "QA")
     ctx.run(vcut(ctx, "transcript", ctx.ws.id), "Final transcript")
     edl = ctx.ws.json("out/edl.json", {})
+    extra: dict[str, Any] = {}
+    if not has_screen(st):
+        # Without a screen recording "visuals" only lays out the camera for the new cut (seconds), so do it here
+        # instead of leaving the visuals stage stale after every rebuild.
+        ctx.progress(0.95, "Laying out the camera for the new cut")
+        extra["visuals"] = visuals(ctx)
     return {
+        **extra,
         "verified": verified,
         "warnings": warnings,
         "cutS": round(edl.get("out_s", 0), 2),
