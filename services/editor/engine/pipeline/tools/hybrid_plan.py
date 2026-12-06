@@ -37,7 +37,12 @@ if layout.get("phoneRec"):
     raise SystemExit("phoneRec layouts render directly with Remotion `Final` or `bash pipeline/tools/render_chunks.sh <project>`")
 
 items = [{**it, "from": tref(it["from"]), "to": tref(it["to"])} for it in plan.get("items", [])]
-full_ranges = layout.get("full", []) + [
+# Talking-head-only edit: the camera fills the frame the whole time. Its plain stretches are the cut camera itself
+# (at the jump-cut punch-in zoom), which ffmpeg copies far faster than Remotion draws; only graphics, head zooms,
+# chapter titles and b-roll need Remotion.
+TALK = (not layout.get("window") and not layout.get("phones") and not layout.get("images") and not layout.get("demos")
+        and any(r["from"] <= 0.05 and r["to"] >= edl["out_s"] - 0.05 for r in layout.get("full", [])))
+full_ranges = ([] if TALK else layout.get("full", [])) + [
     {"from": it["from"], "to": it["to"]}
     for it in items
     if it.get("fullscreen") or str(it.get("type", "")).startswith("scene-")
@@ -46,6 +51,27 @@ others = [layout.get(k, []) for k in ("images", "demos", "zooms", "blurs", "brol
 # Screen-camera shots (`layout.cam`): camera eases back out after `to` (and holds/pans between linked shots)
 others.append([{"from": c["from"], "to": c["to"] + 1.7} for c in layout.get("cam", [])])
 phones = layout.get("phones", [])
+if TALK:
+    # Every graphic (with room for its exit animation and the camera easing back), and the head zooms.
+    others.append([{"from": it["from"] - 0.1, "to": it["to"] + 1.0} for it in items])
+    others.append([{"from": z["from"], "to": z["to"] + 0.45} for z in layout.get("headZooms", [])])
+
+PUNCH_MIN_GAP = 5  # as Remotion's Main.tsx: jump cuts alternate the full-screen camera between 1 and `punchIn`
+punch_at = []
+_last = -math.inf
+for j in edl.get("joins", []):
+    if j.get("kind") in ("head", "tail", "pause", "mid_sentence") or (j.get("removed_s") or 0) < 1:
+        continue
+    if j["out_s"] - _last < PUNCH_MIN_GAP:
+        continue
+    punch_at.append(j["out_s"])
+    _last = j["out_s"]
+
+
+def talk_zoom(f: int) -> float:
+    t = f / fps
+    flips = sum(1 for x in punch_at if 0 < x <= t)
+    return layout.get("punchIn", 1.08) if flips % 2 == 1 else 1.0
 if not plan.get("chapterSeconds", 2):
     # Corner chapter titles (style "C") are overlays drawn by Remotion for 3.5 s from each chapter start.
     others.append([{"from": tref(c["at"]), "to": tref(c["at"]) + 3.6} for c in plan.get("chapters", [])])
@@ -55,7 +81,7 @@ def cut_fancy(f: int) -> str | None:
     t = f / fps
     if any(t >= r["from"] and t < r["to"] for r in full_ranges):
         return "full"
-    for kind, rs in zip(("image", "demo", "zoom", "blur", "broll", "windowclip", "cam", "chapter"), others):
+    for kind, rs in zip(("image", "demo", "zoom", "blur", "broll", "windowclip", "cam", "chapter", "graphic", "headzoom"), others):
         if any(t >= r["from"] and t < r["to"] for r in rs):
             return kind
     if any(t >= p["from"] - 1 and t < p["to"] + 1 for p in phones):
@@ -80,17 +106,19 @@ runs = []
 for F, (kind, cut) in enumerate(frames):
     k = "remotion" if kind in ("card", "fancy") else "ffmpeg"
     r = runs[-1] if runs else None
-    contiguous = r and r["kind"] == k and (k == "remotion" or cut == r["cut1"])
+    z = talk_zoom(cut) if TALK and k == "ffmpeg" else None
+    contiguous = r and r["kind"] == k and (k == "remotion" or (cut == r["cut1"] and r.get("zoom") == z))
     if contiguous:
         r["final1"] = F + 1
         if k == "ffmpeg":
             r["cut1"] = cut + 1
     else:
-        runs.append({"kind": k, "final0": F, "final1": F + 1, "cut0": cut, "cut1": None if cut is None else cut + 1})
+        runs.append({"kind": k, "final0": F, "final1": F + 1, "cut0": cut, "cut1": None if cut is None else cut + 1,
+                     **({"zoom": z} if z is not None else {})})
 
 n_plain = sum(r["final1"] - r["final0"] for r in runs if r["kind"] == "ffmpeg")
 res = {
-    "project": name, "fps": fps, "final_frames": len(frames), "plain_frames": n_plain,
+    "project": name, "fps": fps, "talk": TALK, "faceX": (layout.get("card") or {}).get("faceX", 0.5), "final_frames": len(frames), "plain_frames": n_plain,
     "plain_pct": round(100 * n_plain / max(1, len(frames)), 1), "runs": runs,
     "remotion_frames": [F for F, fr in enumerate(frames) if fr[0] != "plain"],
 }

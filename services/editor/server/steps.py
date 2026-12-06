@@ -51,6 +51,30 @@ def _chunk_progress(lo: float, hi: float):
         return lo + (hi - lo) * (part + 0.5 * int(m.group(2)) / max(int(m.group(3)), 1))
     return parse
 
+def _hybrid_progress(lo: float, hi: float):  # noqa: C901
+    """Whole-video progress for `hybrid_render.py`: Remotion renders in 2000-frame chunks and restarts its own
+    "Rendered x/2000" count for each, so track the chunk start (`[hybrid] Remotion frames A-B of N`)."""
+    import re
+    state = {"base": 0, "total": 0}
+    chunk = re.compile(r"\[hybrid\] Remotion frames (\d+)-\d+ of (\d+)")
+    rendered = re.compile(r"Rendered (\d+)/\d+")
+
+    def parse(line: str) -> float | None:
+        m = chunk.search(line)
+        if m:
+            state["base"], state["total"] = int(m.group(1)), int(m.group(2))
+            return lo + (hi - lo) * 0.9 * state["base"] / max(state["total"], 1)
+        m = rendered.search(line)
+        if m and state["total"]:
+            done = state["base"] + int(m.group(1))
+            return (lo + (hi - lo) * 0.9 * min(1.0, done / state["total"]),
+                    f"graphics frame {done:,} of {state['total']:,}")
+        if line.startswith("[hybrid] run "):
+            return lo + (hi - lo) * 0.93
+        return None
+    return parse
+
+
 def vcut(ctx: Context, *args: str) -> list[str]:
     return [ctx.settings.python, "-m", "vcut.cli", *args]
 
@@ -469,7 +493,8 @@ def draft(ctx: Context) -> dict[str, Any]:
     n = len(st["outputs"]["drafts"]) + 1
     name = f"{ctx.ws.id}_draft_r{n}.mp4"
     ctx.progress(0.05, "Rendering the 720p draft")
-    ctx.run([ctx.settings.python, "pipeline/tools/hybrid_render.py", ctx.ws.id, "--draft", "--out", name], "720p draft")
+    ctx.run([ctx.settings.python, "pipeline/tools/hybrid_render.py", ctx.ws.id, "--draft", "--out", name], "720p draft",
+            on_line=_hybrid_progress(0.05, 0.98))
     return {"file": f"out/{name}", "round": n, "warnings": composed["warnings"], "durationS": composed["durationS"]}
 
 
@@ -494,7 +519,7 @@ def final(ctx: Context) -> dict[str, Any]:
                 f"{label} master (chunked)", env={"REMOTION_SCALE": "1" if hd else "2"})
     else:
         ctx.run([ctx.settings.python, "pipeline/tools/hybrid_render.py", ctx.ws.id, "--out", name,
-                 *(["--hd"] if hd else [])], f"{label} master")
+                 *(["--hd"] if hd else [])], f"{label} master", on_line=_hybrid_progress(0.2, 0.98))
     return {"file": f"out/{name}", "resolution": "1080p" if hd else "2160p", "warnings": composed["warnings"],
             "durationS": composed["durationS"]}
 

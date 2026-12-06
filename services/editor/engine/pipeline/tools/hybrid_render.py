@@ -145,6 +145,24 @@ def plain_cmd(H_: Path, r: dict, g: dict, scr_wh: tuple[int, int], fps: float, d
             "-filter_complex", f, "-map", "[v]", "-frames:v", str(n), "-r", f"{fps:g}", *ENC, str(dst)]
 
 
+def plain_talk_cmd(r: dict, face_x: float, fps: float, dst: Path) -> list[str]:
+    """A plain stretch of a talking-head-only edit: the cut camera filling the frame, at the run's punch-in zoom about
+    the face (Remotion's Main.tsx scales about faceX, 90% down)."""
+    n = r["final1"] - r["final0"]
+    z = float(r.get("zoom") or 1.0)
+    if z > 1.0001:
+        # Scale up, then crop in output pixels: matches Remotion's CSS scale to ~39 dB PSNR (an integer crop of the
+        # source before scaling is off by sub-pixels and shows as a jump at graphic boundaries).
+        zw, zh = round(W * z), round(H * z)
+        f = (f"[0:v]scale={zw}:{zh}:flags=bilinear:in_color_matrix=bt709:in_range=tv,format=gbrp,"
+             f"crop={W}:{H}:{round((zw - W) * face_x)}:{round((zh - H) * 0.9)},{MATCH},{TO_OUT}[v]")
+    else:
+        f = (f"[0:v]scale={W}:{H}:flags={CAM_FLAGS}{CAM_PARAMS}:in_color_matrix=bt709:in_range=tv,format=gbrp,"
+             f"{MATCH},{TO_OUT}[v]")
+    return ["ffmpeg", "-v", "error", "-y", "-ss", f"{r['cut0'] / fps:.6f}", "-i", str(SRC / "talking_cut.mp4"),
+            "-filter_complex", f, "-map", "[v]", "-frames:v", str(n), "-r", f"{fps:g}", *ENC, str(dst)]
+
+
 def remotion_cmd(H_: Path, r: dict, offset: int, fps: float, dst: Path) -> list[str]:
     n = r["final1"] - r["final0"]
     return ["ffmpeg", "-v", "error", "-y", "-framerate", f"{fps:g}", "-start_number", str(offset), "-i",
@@ -272,7 +290,8 @@ def main() -> None:
             t0 = time.time()
             tmp = H_ / "run_tmp.mp4"
             if r["kind"] == "ffmpeg":
-                run(plain_window_cmd(H_, r, g, wg, fps, tmp) if wg else plain_cmd(H_, r, g, scr_wh, fps, tmp))
+                run(plain_talk_cmd(r, plan.get("faceX", 0.5), fps, tmp) if plan.get("talk")
+                    else plain_window_cmd(H_, r, g, wg, fps, tmp) if wg else plain_cmd(H_, r, g, scr_wh, fps, tmp))
                 tp += time.time() - t0
             else:
                 run(remotion_cmd(H_, r, offset, fps, tmp))
