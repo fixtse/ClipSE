@@ -11,7 +11,7 @@ export const SUBSCRIBE_TIMING = { cursorIn: 0.45, click: 1.05, bell: 1.45 };
 /**
  * Subscribe call to action (`"type": "subscribe"`): the channel's logo and name with a subscribe button; a cursor
  * glides in and clicks it (it turns into `done`, e.g. "Subscribed"), then the bell rings. `label` / `done` are the
- * button texts in the video's language. Sits in the lower third without covering the face.
+ * button texts in the video's language. Sits in the lower-left corner, off the face.
  */
 export const Subscribe: React.FC<{ item: MotionItem }> = ({ item }) => {
   const { frame, fps, t } = useMotionTime();
@@ -78,9 +78,11 @@ export const Subscribe: React.FC<{ item: MotionItem }> = ({ item }) => {
     <div
       style={{
         position: "absolute",
-        left: "50%",
-        bottom: 110,
-        transform: `translateX(-50%) translateY(${(1 - p) * 50}px) scale(${0.85 + 0.15 * p})`,
+        // Lower-left, like the name tag, so it stays off the face (which sits at the centre of the frame).
+        left: 80,
+        bottom: 90,
+        transformOrigin: "left bottom",
+        transform: `translateY(${(1 - p) * 50}px) scale(${0.85 + 0.15 * p})`,
         opacity: Math.min(1, p * 1.5) * (1 - out),
         fontFamily: theme.font,
       }}
