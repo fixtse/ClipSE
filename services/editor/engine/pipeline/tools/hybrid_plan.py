@@ -46,13 +46,16 @@ others = [layout.get(k, []) for k in ("images", "demos", "zooms", "blurs", "brol
 # Screen-camera shots (`layout.cam`): camera eases back out after `to` (and holds/pans between linked shots)
 others.append([{"from": c["from"], "to": c["to"] + 1.7} for c in layout.get("cam", [])])
 phones = layout.get("phones", [])
+if not plan.get("chapterSeconds", 2):
+    # Corner chapter titles (style "C") are overlays drawn by Remotion for 3.5 s from each chapter start.
+    others.append([{"from": tref(c["at"]), "to": tref(c["at"]) + 3.6} for c in plan.get("chapters", [])])
 
 
 def cut_fancy(f: int) -> str | None:
     t = f / fps
     if any(t >= r["from"] and t < r["to"] for r in full_ranges):
         return "full"
-    for kind, rs in zip(("image", "demo", "zoom", "blur", "broll", "windowclip", "cam"), others):
+    for kind, rs in zip(("image", "demo", "zoom", "blur", "broll", "windowclip", "cam", "chapter"), others):
         if any(t >= r["from"] and t < r["to"] for r in rs):
             return kind
     if any(t >= p["from"] - 1 and t < p["to"] + 1 for p in phones):

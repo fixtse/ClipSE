@@ -11,7 +11,50 @@ import { Chapter, sfxUrl } from "./types";
  *
  *  - Style `"A"`: blurred & dimmed freeze-frame of the upcoming chapter with a centred surface card.
  *  - Style `"B"`: clean full-bleed typographic chapter card on `CANVAS_BG`.
+ *  - Style `"C"`: `ChapterCorner`, a small title in the top-left corner over the running video (nothing inserted).
  */
+/** Seconds a corner chapter title (style "C") stays on screen. */
+export const CORNER_SECONDS = 3.5;
+
+/**
+ * Style "C": the chapter title slides in at the top-left corner over the running video and leaves after
+ * `CORNER_SECONDS`; the video keeps playing (no frames inserted, no freeze).
+ */
+export const ChapterCorner: React.FC<{ number: number; title: string; durationInFrames: number }> = ({ number, title, durationInFrames }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const p = springAt(frame, fps, 0, SPRING_MORPH);
+  const out = 1 - exitProgress(frame, durationInFrames, 10); // 0 while shown, 1 at the end
+  const bar = interpolate(frame, [6, durationInFrames - 10], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 64,
+        top: 56,
+        maxWidth: 760,
+        padding: "18px 26px 20px",
+        borderRadius: 18,
+        background: "rgba(15, 15, 18, 0.78)",
+        border: `1px solid ${theme.surfaceBorder}`,
+        boxShadow: theme.shadow,
+        fontFamily: theme.font,
+        opacity: Math.min(1, p * 1.4) * (1 - out),
+        transform: `translateX(${(1 - p) * -60 - out * 40}px)`,
+        WebkitFontSmoothing: "antialiased",
+      }}
+    >
+      <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: "0.22em", color: theme.accent, textTransform: "uppercase" }}>
+        Chapter {String(number).padStart(2, "0")}
+      </div>
+      <div style={{ marginTop: 6, fontSize: 38, fontWeight: 800, letterSpacing: "-0.01em", lineHeight: 1.15, color: theme.text }}>{title}</div>
+      <div style={{ marginTop: 12, height: 4, borderRadius: 2, background: "rgba(255,255,255,0.12)", overflow: "hidden" }}>
+        <div style={{ width: `${bar * 100}%`, height: "100%", background: theme.accentGrad }} />
+      </div>
+    </div>
+  );
+};
+
 export const ChapterCardA: React.FC<{
   number: number;
   title: string;

@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Audio, CalculateMetadataFunction, Freeze, interpolate, Sequence, Series, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { calculateMainMetadata, Main, MainProps } from "./Main";
-import { ChapterCardA, ChapterCardB } from "./motion/chapters";
+import { ChapterCardA, ChapterCardB, ChapterCorner, CORNER_SECONDS } from "./motion/chapters";
 import { theme } from "./motion/theme";
 import { CutWord, sfxUrl } from "./motion/types";
 
@@ -13,7 +13,7 @@ import { CutWord, sfxUrl } from "./motion/types";
 export type MusicTrack = { file: string; lufs: number; gainDb?: number; label?: string };
 
 export type FinalProps = MainProps & {
-  chapterStyle?: "A" | "B";
+  chapterStyle?: "A" | "B" | "C";
   music?: MusicTrack;
   label?: string;
   musicFrom?: number;
@@ -38,7 +38,8 @@ export const calculateFinalMetadata: CalculateMetadataFunction<FinalProps> = asy
   const chapters = (plan?.chapters ?? [])
     .map((c) => ({ number: c.number, title: c.title, sub: c.sub, art: c.art, at: Math.round((c.at as number) * fps) }))
     .sort((a, b) => a.at - b.at);
-  const bounds = [0, ...chapters.map((c) => c.at), total];
+  // Style "C" (corner titles) inserts nothing: one segment, the titles are overlays (`chapterSeconds` is 0).
+  const bounds = cardFrames > 0 ? [0, ...chapters.map((c) => c.at), total] : [0, total];
   const segments = bounds.slice(0, -1).map((s, i) => ({ start: s, end: bounds[i + 1] }));
 
   const wordsRes = await fetch(staticFile(`${props.project}/out/transcript_cut.json`));
@@ -52,7 +53,7 @@ export const calculateFinalMetadata: CalculateMetadataFunction<FinalProps> = asy
     if (last && s - last[1] < 0.45) last[1] = e;
     else speech.push([s, e]);
   }
-  const cardSpans: [number, number][] = chapters.map((c, i) => {
+  const cardSpans: [number, number][] = cardFrames === 0 ? [] : chapters.map((c, i) => {
     const s = (c.at + i * cardFrames) / fps;
     return [s, s + cardFrames / fps];
   });
@@ -168,6 +169,14 @@ export const Final: React.FC<FinalProps> = (props) => {
           </React.Fragment>
         ))}
       </Series>
+      {cardFrames === 0
+        ? cards.map((c) => (
+            <Sequence key={`ch${c.number}`} from={c.at} durationInFrames={Math.round(CORNER_SECONDS * fps)} layout="none">
+              {visual ? <ChapterCorner number={c.number} title={c.title} durationInFrames={Math.round(CORNER_SECONDS * fps)} /> : null}
+              {hasChapterSfx ? <Audio src={sfxUrl(chapterSfx)} volume={sfxBase * 0.6} startFrom={Math.round(0.3 * fps)} /> : null}
+            </Sequence>
+          ))
+        : null}
       {music && props.musicExists && !props.silent && (!layer || layer === "music") ? (
         <Audio
           src={staticFile(music.file)}

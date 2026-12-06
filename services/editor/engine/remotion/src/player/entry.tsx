@@ -253,7 +253,7 @@ const timelineOf = async ({ props, fps, durationInFrames }: Loaded) => {
       index: i,
       title: c.title,
       from,
-      to: from + cardFrames / fps,
+      to: from + (cardFrames || 3.5 * fps) / fps, // corner titles (style "C") insert nothing but show 3.5 s
     });
   });
   const groups = new Map<

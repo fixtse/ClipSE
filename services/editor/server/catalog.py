@@ -203,5 +203,7 @@ def catalog() -> dict:
         "pauseKinds": PAUSE_KINDS,
         "anchors": ANCHOR_HELP,
         "brollStyles": BROLL_STYLES,
-        "chapterStyles": {"A": "blurred freeze-frame card", "B": "typographic card on the canvas"},
+        "chapterStyles": {"C": "small title in the top-left corner over the running video (default; nothing inserted)",
+                          "A": "blurred freeze-frame card inserted between chapters",
+                          "B": "typographic card on the canvas inserted between chapters"},
     }

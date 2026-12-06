@@ -534,8 +534,9 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         for i, c in enumerate(deduped)
     ]
 
-    style = plan.get("chapterStyle") if plan.get("chapterStyle") in ("A", "B") else "A"
-    seconds = min(4.0, max(1.2, float(plan.get("chapterSeconds") or 2.2)))
+    style = plan.get("chapterStyle") if plan.get("chapterStyle") in ("A", "B", "C") else "C"
+    # "C" (corner titles over the running video) inserts no frames; A and B insert a card of `seconds`.
+    seconds = 0.0 if style == "C" else min(4.0, max(1.2, float(plan.get("chapterSeconds") or 2.2)))
     # B-roll transitions: a whoosh as each request's clips come in and go out (cover and side change the whole frame).
     extra_sfx = []
     if auto_sfx:

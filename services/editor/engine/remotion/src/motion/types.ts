@@ -47,7 +47,7 @@ export type MotionPlan = {
   items: MotionItem[];
   chapters?: Chapter[];
   chapterSeconds?: number;
-  chapterStyle?: "A" | "B";
+  chapterStyle?: "A" | "B" | "C";
   chapterSfx?: string;
   music?: { file: string; lufs: number; gainDb?: number; label?: string };
   sfxVolume?: number;
