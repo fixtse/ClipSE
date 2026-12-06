@@ -98,6 +98,27 @@ def apply_keeps(ws: Workspace, body: dict) -> dict:
     return {"keeps": len(keeps), "keptWords": len(kept), "words": n}
 
 
+def remove_words(ws: Workspace, drop: set[int]) -> dict:
+    """Split the keep list around `drop` (source word indexes), keeping speeds and moves that stay intact."""
+    current = view(ws)
+    keeps: list[dict] = []
+    for k in current["keeps"]:
+        run: list[int] = []
+        for i in range(k["from"], k["to"] + 2):
+            if i <= k["to"] and i not in drop:
+                run.append(i)
+            elif run:
+                keeps.append({"from": run[0], "to": run[-1], "note": k["note"]})
+                run = []
+    if not keeps:
+        raise EditError("That would remove the whole cut", 400)
+    kept = {i for k in keeps for i in range(k["from"], k["to"] + 1)}
+    ranges = {(k["from"], k["to"]) for k in keeps}
+    speeds = [s for s in current["speeds"] if all(i in kept for i in range(s["words"][0], s["words"][1] + 1))]
+    moves = [m for m in current["moves"] if tuple(m["words"]) in ranges and m["before"] in kept]
+    return apply_keeps(ws, {"keeps": keeps, "speeds": speeds, "moves": moves})
+
+
 def _kept(ws: Workspace) -> tuple[list[dict], list[int], dict]:
     words = _words(ws)
     d = _decisions(ws)

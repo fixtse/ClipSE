@@ -21,6 +21,20 @@ AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".aif", ".aiff", ".flac", ".ogg")
 
 
 # ---------------------------------------------------------------- command helpers
+
+_CHUNK = re.compile(r"\[render\] (\w+): chunk (\d+)/(\d+)")
+
+
+def _chunk_progress(lo: float, hi: float):
+    """Map the renderer's per-chunk lines onto [lo, hi]: the talking camera fills the first half, the screen the second."""
+    def parse(line: str) -> float | None:
+        m = _CHUNK.search(line)
+        if not m:
+            return None
+        part = 0.5 if m.group(1).startswith("screen") else 0.0
+        return lo + (hi - lo) * (part + 0.5 * int(m.group(2)) / max(int(m.group(3)), 1))
+    return parse
+
 def vcut(ctx: Context, *args: str) -> list[str]:
     return [ctx.settings.python, "-m", "vcut.cli", *args]
 
@@ -96,11 +110,20 @@ def build(ctx: Context) -> dict[str, Any]:
     if not decisions.get("reviewed"):
         raise StepFailed("Apply a keep list before building the cut")
     o = ctx.job.options
+    (ctx.ws.out / "qa_verdicts.json").unlink(missing_ok=True)  # verdicts belong to the previous cut's QA spots
     ctx.progress(0.03, "Building the edit list")
     ctx.run(vcut(ctx, "edl", ctx.ws.id), "Edit list")
     ctx.progress(0.1, "Cutting camera and screen")
     _color_env(ctx)
-    ctx.run(vcut(ctx, "render", ctx.ws.id), "Cut media")
+    ctx.run(vcut(ctx, "render", ctx.ws.id), "Cut media", on_line=_chunk_progress(0.1, 0.55))
+    # 720p copies for the live preview: the full-resolution cut is too heavy to stream and decode in a browser.
+    ctx.progress(0.55, "Making the 720p preview copies")
+    ctx.run(vcut(ctx, "proxy", ctx.ws.id), "Preview copies")
+    if layout_mode(st) == "full" and not (ctx.ws.out / "layout.json").exists():
+        # No screen recording: preview the talking head full frame, not a screen with a face card over it.
+        out_s = (ctx.ws.json("out/edl.json", {}) or {}).get("out_s", 0)
+        base = {**composer.visuals_layout(ctx.ws.dir, "full"), "full": [{"from": 0, "to": out_s + 1, "note": "talking head"}]}
+        atomic_write(ctx.ws.out / "layout.json", json.dumps(base, indent=2) + "\n")
     ctx.progress(0.6, "Verifying frame counts, joins and sync")
     verified = ctx.run(vcut(ctx, "verify", ctx.ws.id), "Verify", ok_codes=(0, 1)) == 0
     warnings = [] if verified else ["Verification found problems; see the build log"]

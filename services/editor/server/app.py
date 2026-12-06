@@ -354,7 +354,49 @@ def get_cut(edit_id: str) -> dict[str, Any]:
         "review": w.text("out/review.md", 60_000),
         "qa": w.text("out/qa.md", 60_000),
         "qaHeard": w.text("out/qa_heard.md", 200_000),
+        "qaSpots": _qa_spots(w),
     }
+
+
+def _qa_spots(w: Workspace) -> list[dict[str, Any]]:
+    """The QA report's spots with the cut words around each (with their source index) and the user's verdict."""
+    spots = (w.json("out/qa.json", {}) or {}).get("spots") or []
+    words = (w.json("out/transcript_cut.json", {}) or {}).get("words") or []
+    verdicts = w.json("out/qa_verdicts.json", {}) or {}
+    out = []
+    for i, s in enumerate(spots):
+        t, end = float(s.get("t", 0)), float(s.get("end", s.get("t", 0)))
+        near = [{"w": x["w"], "start": x["start"], "src": x["src_i"]} for x in words
+                if x.get("src_i") is not None and x["end"] >= t - 0.4 and x["start"] <= end + 0.4]
+        out.append({"index": i, "t": t, "end": end, "severity": s.get("severity", "low"), "flags": s.get("flags", []),
+                    "words": near[:80], "verdict": verdicts.get(f"{t:.2f}")})
+    return out
+
+
+@app.put("/edits/{edit_id}/qa/{index}", dependencies=[Depends(authorized)])
+def put_qa_verdict(edit_id: str, index: int, body: dict[str, Any]) -> dict[str, Any]:
+    """Mark a QA spot `fine`, or `remove` it: drop the given source words from the keep list (rebuild to apply)."""
+    w = ws(edit_id)
+    spots = (w.json("out/qa.json", {}) or {}).get("spots") or []
+    if not 0 <= index < len(spots):
+        raise EditError("QA spot not found", 404)
+    verdict = body.get("verdict")
+    if verdict not in ("fine", "remove", None):
+        raise EditError("Verdict must be fine, remove or null", 400)
+    result: dict[str, Any] = {}
+    if verdict == "remove":
+        drop = {int(i) for i in body.get("words") or []}
+        if not drop:
+            raise EditError("Pick the words to remove", 400)
+        result = _decide(edit_id, lambda ws_: dec.remove_words(ws_, drop))
+    key = f"{float(spots[index].get('t', 0)):.2f}"
+    verdicts = w.json("out/qa_verdicts.json", {}) or {}
+    if verdict:
+        verdicts[key] = {"verdict": verdict, "words": sorted(int(i) for i in body.get("words") or [])}
+    else:
+        verdicts.pop(key, None)
+    atomic_write(w.out / "qa_verdicts.json", json.dumps(verdicts, indent=2) + "\n")
+    return {"verdict": verdicts.get(key), **result}
 
 
 @app.get("/edits/{edit_id}/visuals", dependencies=[Depends(authorized)])
@@ -507,7 +549,7 @@ def preview_info(edit_id: str) -> dict[str, Any]:
     if not w.exists():
         raise HTTPException(404, "Edit not found")
     return {"theme": _theme(edit_id), "built": (w.out / "edl.json").exists(),
-            "proxy": False}
+            "proxy": (w.out / "proxy" / "talking_cut.mp4").exists()}
 
 
 @app.get("/preview/preview.js", dependencies=[Depends(authorized)])

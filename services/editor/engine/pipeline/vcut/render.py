@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import bisect
 import concurrent.futures as cf
+import threading
 import shutil
 import subprocess
 import time
@@ -294,8 +295,17 @@ def render_one(src: Path, wav: Path, dst: Path, edl: dict, info: dict, encoder: 
         ])
         return out
 
+    finished, lock = [0], threading.Lock()
+
+    def counted(item):
+        out = one(item)
+        with lock:
+            finished[0] += 1
+            print(f"[render] {name or dst.stem}: chunk {finished[0]}/{len(groups)}", flush=True)
+        return out
+
     with cf.ThreadPoolExecutor(max_workers=3) as ex:
-        parts = list(ex.map(one, enumerate(groups)))
+        parts = list(ex.map(counted, enumerate(groups)))
     lst = ensure_writable(cdir / "list.txt")
     lst.write_text("".join(f"file '{p_.name}'\n" for p_ in parts))
     run([

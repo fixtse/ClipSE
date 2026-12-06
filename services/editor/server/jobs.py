@@ -66,7 +66,8 @@ class Context:
         self.runner.publish(self.job)
 
     def run(self, argv: list[str], label: str, *, cwd: Path | None = None, ok_codes: tuple[int, ...] = (0,),
-            env: dict[str, str] | None = None) -> int:
+            env: dict[str, str] | None = None, on_line: Callable[[str], float | None] | None = None) -> int:
+        """Run an engine command; `on_line` may map an output line to an overall progress fraction."""
         if self.job.cancelled:
             raise Cancelled()
         self.job.message = label
@@ -89,6 +90,9 @@ class Context:
                 if line:
                     tail = (tail + [line])[-40:]
                     self.job.message = f"{label}: {line[:180]}"
+                    fraction = on_line(line) if on_line else None
+                    if fraction is not None:
+                        self.job.progress = max(self.job.progress, min(1.0, fraction))
                     self.runner.publish(self.job, quiet=True)
             code = proc.wait()
             self.job.proc = None
