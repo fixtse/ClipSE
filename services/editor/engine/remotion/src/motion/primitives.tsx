@@ -170,7 +170,9 @@ export const Stage: React.FC<{
 
   if (!isScene(item)) {
     const side = item.side ?? "left";
-    const fit = pip === "right" || pip === "left" ? 0.78 : 0.54;
+    // Graphics beside the speaker (no picture-in-picture) stay in the outer ~44% of the frame, clear of the face
+    // that `reframe` moves to the other side.
+    const fit = pip === "right" || pip === "left" ? 0.78 : 0.48;
     const scale = fit * (0.95 + 0.05 * inP) * (1 + 0.02 * push);
     const originX = side === "right" ? "1920px" : "0px";
     const tx = (side === "right" ? -44 : 44) + (1 - inP) * (side === "right" ? 50 : -50);

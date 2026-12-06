@@ -470,6 +470,9 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
 
     # Graphics
     seen: set[str] = set()
+    intro = _auto_name_tag(p, plan)
+    if intro:
+        plan = {**plan, "items": [intro, *(plan.get("items") or [])]}
     for n, item in enumerate((plan.get("items") or [])[:MAX_ITEMS]):
         kind = str(item.get("type", ""))
         iid = str(item.get("id") or f"G{n + 1}")[:40]
@@ -574,6 +577,24 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         "mode": mode,
         "durationS": round(p.END + seconds * len(chapter_list), 2),
     }
+
+
+def _auto_name_tag(p: "Plan", plan: dict) -> dict | None:
+    """A `name-tag` where the creator says "Hi, I'm <Name>" in the first minutes of the cut, unless the plan already
+    has one (or turned it off with `"nameTag": false`). The name is shown as spoken ("Fixt", not the channel handle)."""
+    if plan.get("nameTag") is False or any((it or {}).get("type") == "name-tag" for it in plan.get("items") or []):
+        return None
+    cut = p.cut
+    for k, w in enumerate(cut[:-1]):
+        if w["start"] > 180:
+            break
+        here = w["w"].lower().strip(",.!?\"'“”")
+        nxt = cut[k + 1]["w"].strip(",.!?\"'“”")
+        if here in ("i'm", "i’m") and nxt[:1].isupper() and nxt.lower() not in ("a", "an", "the", "going", "here", "so"):
+            last = next((j for j in range(k + 1, len(cut)) if cut[j]["end"] >= cut[k]["start"] + 4.0), len(cut) - 1)
+            return {"id": "auto-name-tag", "type": "name-tag", "from": {"w": cut[k]["src_i"]},
+                    "to": {"w": cut[last]["src_i"]}, "name": nxt}
+    return None
 
 
 def theme_env(settings: dict, project: str | None = None) -> dict[str, str]:

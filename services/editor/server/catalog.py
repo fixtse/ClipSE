@@ -37,9 +37,17 @@ GRAPHICS: list[dict] = [
     {
         "type": "lower-third",
         "kind": "overlay",
-        "description": "Name or topic bar in the lower-left corner over the current layout. Use for introducing the "
-                       "speaker, a guest, a product or a tool name.",
+        "description": "Name or topic bar in the lower-left corner over the current layout. Use for a guest, a "
+                       "product or a tool name (the creator's own intro is name-tag).",
         "fields": {"title": "string, max 40 chars", "sub": "string? max 50 chars"},
+    },
+    {
+        "type": "name-tag",
+        "kind": "overlay",
+        "description": "The creator introducing themself (\"Hi, I'm <name>\"): channel logo badge with \"HI, I'M\" over "
+                       "the name. Use once, from the word the name is said until ~4 s later. Not for guests or "
+                       "products (use lower-third).",
+        "fields": {"name": "string? default: the channel name", "greeting": "string? default \"Hi, I'm\""},
     },
     {
         "type": "scene-headline",

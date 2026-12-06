@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 // Batch stills helper: bundles Remotion once and renders multiple frames with ANGLE GPU acceleration.
 // Usage (from remotion/):
 //   node stills.mjs <Composition> '<props json>' <outdir> <scale> <frame:name> [<frame:name> ...]
@@ -7,6 +8,10 @@ import { bundle } from "@remotion/bundler";
 import { renderStill, selectComposition } from "@remotion/renderer";
 import path from "node:path";
 import fs from "node:fs";
+// `auto` (the Docker default) means the GPU when an Nvidia GPU is visible.
+const glBackend = (process.env.REMOTION_GL ?? "angle") === "auto"
+  ? (existsSync("/dev/nvidiactl") ? "angle-egl" : "swangle")
+  : (process.env.REMOTION_GL ?? "angle");
 
 const [comp, propsJson, outDir, scale, ...frames] = process.argv.slice(2);
 if (!comp || !propsJson || !outDir || !scale || frames.length === 0) {
@@ -29,7 +34,7 @@ const composition = await selectComposition({
   id: comp,
   inputProps,
   envVariables,
-  chromiumOptions: { gl: process.env.REMOTION_GL ?? "angle" },
+  chromiumOptions: { gl: glBackend },
 });
 
 for (const spec of frames) {
@@ -43,7 +48,7 @@ for (const spec of frames) {
     frame: Number(frame),
     output,
     scale: Number(scale),
-    chromiumOptions: { gl: process.env.REMOTION_GL ?? "angle" },
+    chromiumOptions: { gl: glBackend },
   });
   console.log(output);
 }

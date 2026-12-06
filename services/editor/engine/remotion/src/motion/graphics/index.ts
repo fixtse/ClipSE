@@ -2,6 +2,7 @@ import React from "react";
 import { MotionItem } from "../types";
 import { CalloutSample } from "./CalloutSample";
 import { LowerThird } from "./LowerThird";
+import { NameTag } from "./NameTag";
 import { PopupList } from "./PopupList";
 import { Question } from "./Question";
 import { SceneBoard } from "./SceneBoard";
@@ -24,6 +25,7 @@ import { Tally } from "./Tally";
 export const GRAPHICS: Record<string, React.FC<{ item: MotionItem }>> = {
   callout: CalloutSample,
   "lower-third": LowerThird,
+  "name-tag": NameTag,
   stat: Stat,
   "scene-headline": SceneHeadlineSample,
   "scene-quote": SceneQuote,
