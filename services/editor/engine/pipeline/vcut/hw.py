@@ -226,6 +226,11 @@ def decode_args() -> list[str]:
 def final_encoder_args(bitrate: str) -> list[str]:
     if profile()["video"]["encoder"] == "videotoolbox":
         enc = ["-c:v", "h264_videotoolbox", "-b:v", bitrate, "-profile:v", "high"]
+    elif profile()["video"]["encoder"] == "nvenc" and os.environ.get("VCUT_FINAL_X264") != "1":
+        # Constant bitrate on the GPU: the hybrid renderer joins runs with `-c copy`, so every run must match. No
+        # B-frames: NVENC's B-frame delay gives each run a negative start time, and joined runs then land out of order.
+        enc = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "cbr", "-bf", "0", "-b:v", bitrate, "-maxrate", bitrate,
+               "-bufsize", bitrate, "-profile:v", "high"]
     else:
         enc = ["-c:v", "libx264", "-preset", X264_PRESET, "-b:v", bitrate, "-maxrate", bitrate,
                "-bufsize", bitrate, "-profile:v", "high"]

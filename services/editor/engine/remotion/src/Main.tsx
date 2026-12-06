@@ -234,6 +234,54 @@ const ImagePanel: React.FC<{
 };
 
 /**
+ * The full-screen talking head's camera at a frame: which full-screen range it is in, the side-graphic reframe (`rf`:
+ * horizontal shift as a fraction of the width, and zoom), the scene blur amount (`sp`), the jump-cut punch-in and
+ * head zooms (`zoom`), and the face position (`faceX`). The video is drawn with
+ * `translateX(rf.dx * width) scale(max(zoom, rf.scale) * (1 + 0.06 * sp))` about (faceX, 90%). Pure, so the hybrid
+ * renderer's compositor (`src/tools/camera-params.ts`) reproduces exactly what Remotion draws.
+ */
+export const cameraAt = (frame: number, fps: number, edl: Edl, layout: Layout, plan: MotionPlan | undefined) => {
+  const t = frame / fps;
+  const fullRanges = [
+    ...layout.full,
+    ...(plan?.items ?? [])
+      .filter((it) => it.fullscreen || isScene(it))
+      .map((it) => ({ from: it.from as number, to: it.to as number })),
+  ];
+  const full = fullRanges.find((r) => t >= r.from && t < r.to);
+  const rf = full && plan ? reframe(frame, fps, plan.items) : { dx: 0, scale: 1 };
+  const ph = full ? phonesReframe(frame, fps, layout.phones) : { amount: 0, side: "left" as const };
+  if (ph.amount > 0) {
+    rf.dx += (ph.side === "left" ? 1 : -1) * 0.15 * ph.amount;
+    rf.scale = Math.max(rf.scale, 1 + 0.32 * ph.amount);
+  }
+  const sp = full && plan ? scenePresence(frame, fps, plan.items) : 0;
+  let zoom = 1;
+  if (full) {
+    let last = -Infinity;
+    let flips = 0;
+    for (const j of edl.joins) {
+      if (j.out_s <= full.from || j.out_s > t) continue;
+      if (j.kind === "head" || j.kind === "tail" || j.kind === "pause" || j.kind === "mid_sentence") continue;
+      if ((j.removed_s ?? 0) < 1 || j.out_s - last < PUNCH_MIN_GAP) continue;
+      flips += 1;
+      last = j.out_s;
+    }
+    zoom = flips % 2 === 1 ? layout.punchIn : 1;
+    for (const hz of layout.headZooms ?? []) {
+      if (t < hz.from || t > hz.to + 0.35) continue;
+      const k = interpolate(t, [hz.from, hz.from + 0.35, hz.to, hz.to + 0.35], [0, 1, 1, 0], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+        easing: Easing.bezier(0.45, 0, 0.2, 1),
+      });
+      zoom = Math.max(zoom, 1 + (hz.scale - 1) * k);
+    }
+  }
+  return { full, rf, sp, zoom, faceX: faceAt(layout, t) };
+};
+
+/**
  * The talking head cut live from the source recording: one video per edit-list segment, each starting at its source
  * frame (premounted a little early so the jump to the next segment is ready when it comes).
  */
@@ -276,24 +324,14 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
   }
 
   const t = frame / fps;
-  const fullRanges = [
-    ...layout.full,
-    ...(plan?.items ?? [])
-      .filter((it) => it.fullscreen || isScene(it))
-      .map((it) => ({ from: it.from as number, to: it.to as number })),
-  ];
-  const full = fullRanges.find((r) => t >= r.from && t < r.to);
+  const cam = cameraAt(frame, fps, edl, layout, plan);
+  const full = cam.full;
   const image = full ? undefined : (layout.images ?? []).find((r) => t >= r.from && t < r.to);
   const demo = full || image ? undefined : (layout.demos ?? []).find((r) => t >= r.from && t < r.to);
   const zr = full || image || demo ? undefined : (layout.zooms ?? []).find((r) => t >= r.from && t < r.to);
   const za = zr ? zoomAmount(t, zr.from, zr.to) : 0;
-  const rf = full && plan ? reframe(frame, fps, plan.items) : { dx: 0, scale: 1 };
-  const ph = full ? phonesReframe(frame, fps, layout.phones) : { amount: 0, side: "left" as const };
-  if (ph.amount > 0) {
-    rf.dx += (ph.side === "left" ? 1 : -1) * 0.15 * ph.amount;
-    rf.scale = Math.max(rf.scale, 1 + 0.32 * ph.amount);
-  }
-  const sp = full && plan ? scenePresence(frame, fps, plan.items) : 0;
+  const rf = cam.rf;
+  const sp = cam.sp;
   const cardScene =
     full && plan
       ? Math.max(0, ...plan.items.filter((it) => it.card).map((it) => presence(frame, fps, it.from as number, it.to as number)))
@@ -302,30 +340,8 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
   const dir = proxy ? "out/proxy" : "out";
   const talking = media?.talking ?? projectFile(project, `${dir}/talking_cut.mp4`);
   const screen = media?.screen ?? projectFile(project, `${dir}/screen_cut.mp4`);
-  const card = { ...layout.card, faceX: faceAt(layout, t) };
-
-  let zoom = 1;
-  if (full) {
-    let last = -Infinity;
-    let flips = 0;
-    for (const j of edl.joins) {
-      if (j.out_s <= full.from || j.out_s > t) continue;
-      if (j.kind === "head" || j.kind === "tail" || j.kind === "pause" || j.kind === "mid_sentence") continue;
-      if ((j.removed_s ?? 0) < 1 || j.out_s - last < PUNCH_MIN_GAP) continue;
-      flips += 1;
-      last = j.out_s;
-    }
-    zoom = flips % 2 === 1 ? layout.punchIn : 1;
-    for (const hz of layout.headZooms ?? []) {
-      if (t < hz.from || t > hz.to + 0.35) continue;
-      const k = interpolate(t, [hz.from, hz.from + 0.35, hz.to, hz.to + 0.35], [0, 1, 1, 0], {
-        extrapolateLeft: "clamp",
-        extrapolateRight: "clamp",
-        easing: Easing.bezier(0.45, 0, 0.2, 1),
-      });
-      zoom = Math.max(zoom, 1 + (hz.scale - 1) * k);
-    }
-  }
+  const card = { ...layout.card, faceX: cam.faceX };
+  const zoom = cam.zoom;
 
   const fitW = layout.screenAspect ? Math.min(1, (layout.screenAspect * height) / width) : 1;
   const bw = card.w * width;

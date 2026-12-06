@@ -169,17 +169,24 @@ def remotion_cmd(H_: Path, r: dict, offset: int, fps: float, dst: Path) -> list[
             str(H_ / "frames/%06d.jpeg"), "-frames:v", str(n), *ENC, str(dst)]
 
 
-def render_remotion(root: Path, rem: Path, n: int, props: str, conc: str, chunk: int, scale: str, jpeg_q: str) -> None:
+def render_remotion(root: Path, rem: Path, idx: list[int], props: str, conc: str, chunk: int, scale: str, jpeg_q: str,
+                    fmt: str = "jpeg", base: int = 0, total: int = 0, done=None,
+                    only: tuple[int, int] | None = None) -> None:
+    """Render FinalSubset's frames in chunks; output frame i is saved as `rem/{idx[i]:06d}.{fmt}`. `done(k)` says
+    whether frame k is already finished elsewhere (the composited overlays), so a resumed render skips it."""
     rem.mkdir(exist_ok=True)
     tmp = rem.parent / "frames_tmp"
-    for a in range(0, n, chunk):
-        b = min(n, a + chunk) - 1
-        if all((rem / f"{i:06d}.jpeg").exists() for i in (a, b)):
+    n = len(idx)
+    have = done or (lambda k: (rem / f"{k:06d}.{fmt}").exists())
+    lo, hi = only or (0, n)
+    for a in range(lo, hi, chunk):
+        b = min(hi, a + chunk) - 1
+        if all(have(idx[i]) for i in (a, b)):
             continue
-        cmd = [hw.npx(), "remotion", "render", "FinalSubset", str(tmp), "--sequence", "--image-format=jpeg",
-               f"--frames={a}-{b}", f"--scale={scale}", f"--jpeg-quality={jpeg_q}", f"--concurrency={conc}",
-               "--timeout=120000", f"--gl={GL}", f"--props={props}"]
-        print(f"[hybrid] Remotion frames {a}-{b} of {n}", flush=True)
+        cmd = [hw.npx(), "remotion", "render", "FinalSubset", str(tmp), "--sequence", f"--image-format={fmt}",
+               f"--frames={a}-{b}", f"--scale={scale}", *([f"--jpeg-quality={jpeg_q}"] if fmt == "jpeg" else []),
+               f"--concurrency={conc}", "--timeout=120000", f"--gl={GL}", f"--props={props}"]
+        print(f"[hybrid] Remotion frames {base + a}-{base + b} of {total or n}", flush=True)
         for attempt in (1, 2):
             shutil.rmtree(tmp, ignore_errors=True)
             ok = subprocess.run(cmd, cwd=root / "remotion").returncode == 0
@@ -188,13 +195,209 @@ def render_remotion(root: Path, rem: Path, n: int, props: str, conc: str, chunk:
                 break
             if attempt == 2:
                 raise SystemExit(f"Remotion failed twice on frames {a}-{b}; re-run to resume")
-        for f in tmp.glob("element-*.jpeg"):
-            f.rename(rem / f"{int(f.stem.split('-')[1]):06d}.jpeg")
+        for f in tmp.glob(f"element-*.{fmt}"):
+            f.rename(rem / f"{idx[int(f.stem.split('-')[1])]:06d}.{fmt}")
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _css_saturate(img: np.ndarray, s: float) -> np.ndarray:
+    """CSS `saturate()` on a BGR float image (the filter-effects matrix, which mixes towards Rec.709 luma)."""
+    luma = img @ np.array([0.0722, 0.7152, 0.2126], np.float32)
+    return luma[..., None] + (img - luma[..., None]) * s
+
+
+def _blur(img: np.ndarray, sigma: float) -> np.ndarray:
+    """A wide Gaussian blur (CSS `blur(sigma)`), computed at a quarter size: identical to the eye, 10x cheaper."""
+    if sigma < 0.5:
+        return img
+    h, w = img.shape[:2]
+    d = 4 if sigma > 8 else 1
+    small = cv2.resize(img, (w // d, h // d), interpolation=cv2.INTER_AREA) if d > 1 else img
+    small = cv2.GaussianBlur(small, (0, 0), sigma / d, borderType=cv2.BORDER_REFLECT)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR) if d > 1 else small
+
+
+def _affine(k: float, tx: float, ty: float) -> np.ndarray:
+    # cv2 samples at pixel centres; CSS maps continuous coordinates.
+    return np.float32([[k, 0, tx + 0.5 * (k - 1)], [0, k, ty + 0.5 * (k - 1)]])
+
+
+def composite_overlays(job: tuple) -> int:
+    """Draw the full-screen camera for a run of consecutive cut frames as Remotion's Main.tsx does (the same
+    translate/scale about the face, blurred edge fill and scene dimming), lay the transparent graphics on top and save
+    the finished frames where the full Remotion frames go."""
+    src, fps, cut0, items, ov, rem, w, h, s_, q = job
+    sw, sh = 1920, 1080
+    p = subprocess.Popen(["ffmpeg", "-v", "error", "-ss", f"{cut0 / fps:.6f}", "-i", str(src), "-frames:v",
+                          str(len(items)), "-vf", "scale=in_color_matrix=bt709:in_range=tv,format=bgr24",
+                          "-f", "rawvideo", "-"], stdout=subprocess.PIPE)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height",
+                            "-of", "csv=p=0", str(src)], capture_output=True, text=True).stdout.strip().split(",")
+    sw, sh = int(probe[0]), int(probe[1])
+    n = 0
+    for k, c in items:
+        raw = p.stdout.read(sw * sh * 3)
+        if len(raw) < sw * sh * 3:
+            break
+        cam = np.frombuffer(raw, np.uint8).reshape(sh, sw, 3)
+        kx = c["scale"] * w / sw
+        ox, oy = c["faceX"] * w, 0.9 * h
+        m = _affine(kx, (1 - c["scale"]) * ox + c["dx"] * w, (1 - c["scale"]) * oy)
+        fg = cv2.warpAffine(cam, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+        if c["sp"] > 0.001:
+            sp = c["sp"]
+            f32 = _blur(fg.astype(np.float32), 34 * sp * s_ * c["scale"]) * (1 - 0.62 * sp)
+            fg = np.clip(_css_saturate(f32, 1 - 0.45 * sp), 0, 255).astype(np.uint8)
+        if c["fill"]:
+            mask = cv2.warpAffine(np.full((sh, sw), 255, np.uint8), m, (w, h), flags=cv2.INTER_LINEAR)
+            bg = cv2.warpAffine(cam, _affine(1.25 * w / sw, -0.125 * w, -0.125 * h), (w, h), flags=cv2.INTER_LINEAR,
+                                borderMode=cv2.BORDER_REFLECT)
+            bg = _css_saturate(_blur(bg.astype(np.float32), 40 * s_) * 0.55, 0.8)
+            a = mask[..., None].astype(np.float32) / 255
+            fg = np.clip(fg * a + bg * (1 - a), 0, 255).astype(np.uint8)
+        fg = cv2.subtract(fg, 2)  # MATCH: Chrome draws video 2 levels darker than ffmpeg's conversion
+        g = cv2.imread(str(ov / f"{k:06d}.png"), cv2.IMREAD_UNCHANGED)
+        if g is not None and g.shape[2] == 4 and g[..., 3].any():
+            a = g[..., 3:].astype(np.float32) / 255
+            fg = (g[..., :3] * a + fg * (1 - a) + 0.5).astype(np.uint8)
+        if not cv2.imwrite(str(rem / f"{k:06d}.jpeg"), fg, [cv2.IMWRITE_JPEG_QUALITY, q]):
+            raise SystemExit(f"could not write {rem / f'{k:06d}.jpeg'}")
+        (ov / f"{k:06d}.png").unlink(missing_ok=True)
+        n += 1
+    p.stdout.close()
+    p.wait()
+    return n
+
+
+def composite_overlays_gpu(jobs: list, src: Path, fps: float, ov: Path, rem: Path, w: int, h: int, s_: float,
+                           q: int) -> int:
+    """`composite_overlays` on the GPU (PyTorch/CUDA): the camera is decoded by NVDEC, moved, blurred and dimmed with
+    the same maths, the graphics laid on top and each frame JPEG-encoded on the GPU. Decoding and PNG reading overlap
+    with the GPU work in a few threads."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import torch
+    import torch.nn.functional as F
+    from torchvision.io import encode_jpeg
+
+    dev = torch.device("cuda")
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height",
+                            "-of", "csv=p=0", str(src)], capture_output=True, text=True).stdout.strip().split(",")
+    sw, sh = int(probe[0]), int(probe[1])
+    xs = torch.arange(w, device=dev, dtype=torch.float32) + 0.5
+    ys = torch.arange(h, device=dev, dtype=torch.float32) + 0.5
+    luma = torch.tensor([0.0722, 0.7152, 0.2126], device=dev).view(1, 3, 1, 1)  # BGR
+    kernels: dict[float, torch.Tensor] = {}
+    lock = threading.Lock()
+
+    def warp(img: torch.Tensor, k: float, tx: float, ty: float, pad: str) -> torch.Tensor:
+        # Output pixel centre x' maps back to source u = (x' - tx) / k (in source pixels), normalised for grid_sample.
+        gx = 2 * ((xs - tx) / k) / sw - 1
+        gy = 2 * ((ys - ty) / k) / sh - 1
+        grid = torch.stack(torch.meshgrid(gy, gx, indexing="ij")[::-1], -1)[None]
+        return F.grid_sample(img, grid, mode="bilinear", padding_mode=pad, align_corners=False)
+
+    def blur(img: torch.Tensor, sigma: float) -> torch.Tensor:
+        if sigma < 0.5:
+            return img
+        d = 4 if sigma > 8 else 1
+        small = F.avg_pool2d(img, d) if d > 1 else img
+        sg = round(sigma / d, 2)
+        if sg not in kernels:
+            rad = max(1, int(3 * sg))
+            t = torch.arange(-rad, rad + 1, device=dev, dtype=torch.float32)
+            g = torch.exp(-0.5 * (t / sg) ** 2)
+            kernels[sg] = g / g.sum()
+        g = kernels[sg]
+        rad = (g.numel() - 1) // 2
+        c = small.shape[1]
+        small = F.conv2d(F.pad(small, (rad, rad, 0, 0), mode="reflect"), g.view(1, 1, 1, -1).repeat(c, 1, 1, 1), groups=c)
+        small = F.conv2d(F.pad(small, (0, 0, rad, rad), mode="reflect"), g.view(1, 1, -1, 1).repeat(c, 1, 1, 1), groups=c)
+        return F.interpolate(small, size=img.shape[-2:], mode="bilinear", align_corners=False) if d > 1 else small
+
+    def saturate(img: torch.Tensor, sat: float) -> torch.Tensor:
+        l_ = (img * luma).sum(1, keepdim=True)
+        return l_ + (img - l_) * sat
+
+    def frames(job):
+        p = subprocess.Popen(["ffmpeg", "-v", "error", "-hwaccel", "cuda", "-ss", f"{job[0][2] / fps:.6f}", "-i",
+                              str(src), "-frames:v", str(len(job)), "-vf",
+                              "scale=in_color_matrix=bt709:in_range=tv,format=bgr24", "-f", "rawvideo", "-"],
+                             stdout=subprocess.PIPE)
+        for k, c, _ in job:
+            raw = p.stdout.read(sw * sh * 3)
+            if len(raw) < sw * sh * 3:
+                break
+            g = cv2.imread(str(ov / f"{k:06d}.png"), cv2.IMREAD_UNCHANGED)
+            yield k, c, np.frombuffer(raw, np.uint8).reshape(sh, sw, 3), g
+        p.stdout.close()
+        p.wait()
+
+    def run_job(job) -> int:
+        n = 0
+        for k, c, cam_np, g in frames(job):
+            with lock, torch.no_grad():
+                cam = torch.from_numpy(cam_np).to(dev, non_blocking=True).permute(2, 0, 1)[None].float()
+                sc = c["scale"]
+                kx = sc * w / sw
+                tx = (1 - sc) * c["faceX"] * w + c["dx"] * w
+                ty = (1 - sc) * 0.9 * h
+                if c["fill"]:
+                    cam4 = torch.cat([cam, torch.full_like(cam[:, :1], 255)], 1)
+                    fg4 = warp(cam4, kx, tx, ty, "zeros")
+                    fg, a = fg4[:, :3], fg4[:, 3:] / 255
+                else:
+                    fg = warp(cam, kx, tx, ty, "zeros")
+                if c["sp"] > 0.001:
+                    sp = c["sp"]
+                    fg = saturate(blur(fg, 34 * sp * s_ * sc) * (1 - 0.62 * sp), 1 - 0.45 * sp).clamp(0, 255)
+                if c["fill"]:
+                    bg = warp(cam, 1.25 * w / sw, -0.125 * w, -0.125 * h, "reflection")
+                    bg = saturate(blur(bg, 40 * s_) * 0.55, 0.8)
+                    fg = (fg * a + bg * (1 - a)).clamp(0, 255)
+                fg = fg.round().clamp(0, 255) - 2  # MATCH: Chrome draws video 2 levels darker
+                fg = fg.clamp(0, 255)
+                if g is not None and g.shape[2] == 4:
+                    gt = torch.from_numpy(g).to(dev).permute(2, 0, 1)[None].float()
+                    al = gt[:, 3:] / 255
+                    fg = gt[:, :3] * al + fg * (1 - al)
+                out = (fg + 0.5).clamp(0, 255).to(torch.uint8)[0].flip(0)  # BGR -> RGB
+                data = encode_jpeg(out, quality=q).cpu().numpy().tobytes()
+            (rem / f"{k:06d}.jpeg").write_bytes(data)
+            (ov / f"{k:06d}.png").unlink(missing_ok=True)
+            n += 1
+        return n
+
+    with ThreadPoolExecutor(6) as ex:
+        return sum(ex.map(run_job, jobs))
+
+
+def gpu_ok() -> bool:
+    if os.environ.get("HY_GPU_COMPOSITE", "1") == "0":
+        return False
+    try:
+        import torch
+        return torch.cuda.is_available()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def camera_params(root: Path, P: Path, H_: Path, motion: str, reqs: list[list[int]]) -> list[dict]:
+    """Main.tsx's own `cameraAt`, run in Node for the given [cut frame, chapter segment start] pairs."""
+    js = H_ / "camera-params.js"
+    run([str(root / "remotion/node_modules/.bin/esbuild"), str(root / "remotion/src/tools/camera-params.ts"),
+         "--bundle", "--platform=node", "--format=cjs", "--log-level=error", f"--outfile={js}"])
+    (H_ / "camera-req.json").write_text(json.dumps(reqs))
+    out = subprocess.run(["node", str(js), str(P), motion, str(H_ / "camera-req.json")], capture_output=True,
+                         text=True, check=True).stdout
+    return json.loads(out)
 
 
 def fingerprint(root: Path, P: Path, H_: Path, motion: str, props: str) -> str:
     h = hashlib.sha256(props.encode())
+    # The channel theme (colours, font, name, logo) reaches the graphics through REMOTION_* variables.
+    h.update(json.dumps(sorted((k, v) for k, v in os.environ.items() if k.startswith("REMOTION_"))).encode())
     srcs = [H_.parent / "hybrid/plan.json", P / "layout.json", P / motion, P / "edl.json", SRC / "screen_cut.mp4",
             SRC / "talking_cut.mp4", *sorted((root / "remotion/src").rglob("*.ts*"))]
     for f in srcs:
@@ -260,6 +463,7 @@ def main() -> None:
     if (H_ / "inputs.txt").exists() and (H_ / "inputs.txt").read_text() != fp:
         print("[hybrid] inputs changed since last run: clearing cached frames and runs")
         shutil.rmtree(H_ / "frames", ignore_errors=True)
+        shutil.rmtree(H_ / "overlay", ignore_errors=True)
         for f in H_.glob("run_*.mp4"):
             f.unlink()
     (H_ / "inputs.txt").write_text(fp)
@@ -269,9 +473,59 @@ def main() -> None:
     t = time.time()
     rem = H_ / "frames"
     nrem = len(plan["remotion_frames"])
+    overlay = plan.get("overlay", []) if os.environ.get("HY_OVERLAY", "1") != "0" else []
+    jpeg_q = "92" if a.draft else "100"
     if nrem and not only:
-        render_remotion(root, rem, nrem, props, conc, a.chunk, scale,
-                        "92" if a.draft else "100")
+        if overlay:
+            over = {o[0] for o in overlay}
+            full_idx = [k for k in range(nrem) if k not in over]
+            p2 = json.loads(props)
+            if full_idx:
+                render_remotion(root, rem, full_idx, json.dumps({**p2, "subset": "full"}), conc, a.chunk, scale,
+                                jpeg_q, total=nrem)
+            ov = H_ / "overlay"
+            rem.mkdir(exist_ok=True)
+            done = lambda k: (rem / f"{k:06d}.jpeg").exists()  # noqa: E731
+            todo = [o for o in overlay if not done(o[0])]
+            if todo:
+                cams = camera_params(root, P, H_, a.motion, [[o[1], o[2]] for o in todo])
+                # Graphics in chunks, each composited (in parallel) as soon as it is drawn.
+                ov_idx = [o[0] for o in overlay]
+                for c0 in range(0, len(ov_idx), a.chunk):
+                    part_idx = ov_idx[c0:c0 + a.chunk]
+                    if all(done(k) for k in part_idx):
+                        continue
+                    sub = {**p2, "subset": "overlay"}
+                    # Render just this chunk: FinalSubset numbers the overlay frames 0..n-1.
+                    render_remotion(root, ov, ov_idx, json.dumps(sub), conc, a.chunk, scale, jpeg_q, fmt="png",
+                                    base=len(full_idx), total=nrem, done=lambda k: done(k) or (ov / f"{k:06d}.png").exists(),
+                                    only=(c0, c0 + len(part_idx)))
+                    cam_of = {o[0]: c for o, c in zip(todo, cams)}
+                    jobs, cur = [], []
+                    for o in overlay[c0:c0 + a.chunk]:
+                        if done(o[0]):
+                            continue
+                        if cur and (o[1] != cur[-1][2] + 1 or len(cur) >= 120):
+                            jobs.append(cur)
+                            cur = []
+                        cur.append((o[0], cam_of[o[0]], o[1]))
+                    if cur:
+                        jobs.append(cur)
+                    from concurrent.futures import ProcessPoolExecutor
+                    t1 = time.time()
+                    if gpu_ok():
+                        nn = composite_overlays_gpu(jobs, SRC / "talking_cut.mp4", fps, ov, rem, W, H, S, int(jpeg_q))
+                        where = "GPU"
+                    else:
+                        with ProcessPoolExecutor(max(1, (os.cpu_count() or 4) - 2)) as ex:
+                            nn = sum(ex.map(composite_overlays, [
+                                (SRC / "talking_cut.mp4", fps, j[0][2], [(k, c) for k, c, _ in j], ov, rem, W, H, S,
+                                 int(jpeg_q)) for j in jobs]))
+                        where = "CPU"
+                    print(f"[hybrid] composited {nn} graphics frames over the camera on the {where} in "
+                          f"{time.time() - t1:.0f}s", flush=True)
+        else:
+            render_remotion(root, rem, list(range(nrem)), props, conc, a.chunk, scale, jpeg_q)
     tm["remotion"] = time.time() - t
     print(f"[hybrid] Remotion: {nrem} frames in {tm['remotion']:.0f}s", flush=True)
 
@@ -331,6 +585,7 @@ def main() -> None:
     print("[hybrid]", json.dumps({k: round(v) for k, v in tm.items()}))
     if not a.keep and not a.no_master:
         shutil.rmtree(rem, ignore_errors=True)
+        shutil.rmtree(H_ / "overlay", ignore_errors=True)
         for f in [*H_.glob("run_*.mp4"), H_ / "video.mp4", H_ / "audio.wav"]:
             f.unlink(missing_ok=True)
 

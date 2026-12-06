@@ -96,11 +96,13 @@ bounds = [0] + [c["at"] for c in chapters] + [total]
 segments = [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
 
 frames = []
+seg_of = {}
 for i, (s, e) in enumerate(segments):
     if i > 0:
         frames += [("card", None)] * card_frames
     for f in range(s, e):
         frames.append(("fancy" if cut_fancy(f) else "plain", f))
+        seg_of[f] = s
 
 runs = []
 for F, (kind, cut) in enumerate(frames):
@@ -116,13 +118,19 @@ for F, (kind, cut) in enumerate(frames):
         runs.append({"kind": k, "final0": F, "final1": F + 1, "cut0": cut, "cut1": None if cut is None else cut + 1,
                      **({"zoom": z} if z is not None else {})})
 
+rem_frames = [F for F, fr in enumerate(frames) if fr[0] != "plain"]
+# Talking-head-only edit: Remotion draws just the graphics over a transparent background (several times faster than
+# drawing the camera too), and `hybrid_render.py` lays them over the camera it moves itself. Chapter cards stay whole.
+overlay = ([[k, frames[F][1], seg_of[frames[F][1]]] for k, F in enumerate(rem_frames) if frames[F][0] == "fancy"]
+           if TALK else [])
+
 n_plain = sum(r["final1"] - r["final0"] for r in runs if r["kind"] == "ffmpeg")
 res = {
     "project": name, "fps": fps, "talk": TALK, "faceX": (layout.get("card") or {}).get("faceX", 0.5), "final_frames": len(frames), "plain_frames": n_plain,
     "plain_pct": round(100 * n_plain / max(1, len(frames)), 1), "runs": runs,
-    "remotion_frames": [F for F, fr in enumerate(frames) if fr[0] != "plain"],
+    "remotion_frames": rem_frames, "overlay": overlay,
 }
 (OUT / "hybrid").mkdir(exist_ok=True)
 (OUT / "hybrid" / "plan.json").write_text(json.dumps(res))
 print(f"{name}: {len(frames)} final frames, {n_plain} plain ({res['plain_pct']}%), "
-      f"{sum(r['kind'] == 'ffmpeg' for r in runs)} ffmpeg runs, {sum(r['kind'] == 'remotion' for r in runs)} Remotion runs")
+      f"{sum(r['kind'] == 'ffmpeg' for r in runs)} ffmpeg runs, {sum(r['kind'] == 'remotion' for r in runs)} Remotion runs, {len(overlay)} graphics-only frames")

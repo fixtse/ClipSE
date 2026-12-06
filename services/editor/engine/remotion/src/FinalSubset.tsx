@@ -5,13 +5,26 @@ import { calculateFinalMetadata, Final, FinalProps } from "./Final";
 /**
  * Renders only the non-plain frames of `Final` back-to-back for `pipeline/tools/hybrid_render.py`.
  */
-export type FinalSubsetProps = FinalProps & { frames?: number[] };
+export type FinalSubsetProps = FinalProps & {
+  frames?: number[];
+  /** "overlay": only the frames whose graphics the renderer lays over the camera itself (drawn without the camera,
+   * on a transparent background); "full": the other non-plain frames. Unset: all of them. */
+  subset?: "full" | "overlay";
+};
 
 export const calculateFinalSubsetMetadata: CalculateMetadataFunction<FinalSubsetProps> = async (args) => {
   const base = await calculateFinalMetadata(args as never);
   const res = await fetch(staticFile(`${args.props.project}/out/hybrid/plan.json`));
-  const frames: number[] = res.ok ? (await res.json()).remotion_frames : [];
-  return { ...base, durationInFrames: Math.max(1, frames.length), props: { ...(base.props as FinalProps), frames } };
+  const plan = res.ok ? await res.json() : { remotion_frames: [], overlay: [] };
+  const all: number[] = plan.remotion_frames;
+  const over = new Set<number>((plan.overlay ?? []).map((o: number[]) => o[0]));
+  const subset = args.props.subset;
+  const frames = subset ? all.filter((_, k) => (subset === "overlay") === over.has(k)) : all;
+  return {
+    ...base,
+    durationInFrames: Math.max(1, frames.length),
+    props: { ...(base.props as FinalProps), frames, ...(subset === "overlay" ? { resolveLayer: "graphics" as const } : {}) },
+  };
 };
 
 export const FinalSubset: React.FC<FinalSubsetProps> = (props) => {
