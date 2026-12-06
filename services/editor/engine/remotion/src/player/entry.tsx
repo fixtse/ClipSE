@@ -116,7 +116,9 @@ const PIECE = 8 * 1024 * 1024;
  */
 const downloadInPieces = async (url: string, onProgress: (got: number, total: number) => void): Promise<Blob> => {
   const range = async (from: number) => {
-    const res = await fetch(url, { headers: { Range: `bytes=${from}-${from + PIECE - 1}` } });
+    // Its own URL and no HTTP cache: Chrome would otherwise queue it behind the <video> element's stream of the same
+    // URL (one writer per cache entry), and the copy is kept in the Cache API anyway.
+    const res = await fetch(`${url}&dl=1`, { cache: "no-store", headers: { Range: `bytes=${from}-${from + PIECE - 1}` } });
     if (!res.ok) throw new Error(String(res.status));
     return res;
   };
@@ -125,17 +127,27 @@ const downloadInPieces = async (url: string, onProgress: (got: number, total: nu
   if (first.status !== 206 || !total) return first.blob();
   const parts: Blob[] = new Array<Blob>(Math.ceil(total / PIECE));
   let got = 0;
-  const add = (i: number, b: Blob) => {
-    parts[i] = b;
-    got += b.size;
+  const read = async (i: number, res: Response) => {
+    const reader = res.body!.getReader();
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      tick();
+    }
+    parts[i] = new Blob(chunks as BlobPart[]);
+  };
+  const tick = () => {
     onProgress(got, total);
   };
-  add(0, await first.blob());
+  await read(0, first);
   let next = 1;
   const worker = async () => {
     while (next < parts.length) {
       const i = next++;
-      add(i, await (await range(i * PIECE)).blob());
+      await read(i, await range(i * PIECE));
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
