@@ -91,7 +91,8 @@ def prepare(ctx: Context) -> dict[str, Any]:
     if not hw_file.exists():
         ctx.progress(0.02, "Testing GPU and video encoders (first run only)")
         ctx.run(vcut(ctx, "setup"), "Hardware setup")
-    names = [n.strip() for n in st.get("names") or [] if n.strip()]
+    # The video's own names first, then terms taken from its script (brands, models, software), most frequent first.
+    names = [n.strip() for n in [*(st.get("names") or []), *(st.get("scriptTerms") or [])] if n.strip()]
     atomic_write(ctx.ws.dir / "names.txt", "\n".join(names) + ("\n" if names else ""))
     sync_file = ctx.ws.dir / "sync.json"
     if o.get("screenStart") is not None:

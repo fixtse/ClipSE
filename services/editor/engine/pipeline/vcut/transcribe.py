@@ -21,6 +21,7 @@ DISFLUENT_PROMPT = (
     "Let me say that again. So this is the map of, uh, every step we use."
 )
 DEFAULT_NAMES = ""
+NAMES_BUDGET = 450  # characters of names in the initial prompt (~130 tokens next to the disfluency example)
 MLX_REPO = "mlx-community/whisper-large-v3-mlx"
 
 
@@ -32,8 +33,15 @@ def names_prompt(project: Project) -> str:
     if f.exists():
         raw = f"{raw}, {f.read_text()}"
     seen: set[str] = set()
-    names = ", ".join(x for x in (x.strip() for x in raw.replace("\n", ",").split(","))
-                      if x and not (x.lower() in seen or seen.add(x.lower())))
+    picked: list[str] = []
+    budget = NAMES_BUDGET  # Whisper's prompt holds ~220 tokens; most important names come first and the rest drop
+    for x in (x.strip() for x in raw.replace("\n", ",").split(",")):
+        if not x or x.lower() in seen or len(x) + 2 > budget:
+            continue
+        seen.add(x.lower())
+        picked.append(x)
+        budget -= len(x) + 2
+    names = ", ".join(picked)
     return DISFLUENT_PROMPT + (f" Today: {names}." if names else "")
 
 

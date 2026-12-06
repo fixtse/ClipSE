@@ -228,6 +228,8 @@ def put_edit(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
             st["language"] = str(body["language"])[:8]
         if body.get("names") is not None:
             st["names"] = [str(n)[:80] for n in body["names"]][:200]
+        if body.get("scriptTerms") is not None:
+            st["scriptTerms"] = [str(n)[:80] for n in body["scriptTerms"]][:200]
         if body.get("settings") is not None:
             s = body["settings"]
             st["settings"] = {
