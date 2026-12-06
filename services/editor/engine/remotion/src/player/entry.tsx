@@ -20,7 +20,8 @@ import { staticFile } from "remotion";
 import { calculateFinalMetadata, Final, FinalProps } from "../Final";
 import type { CutWord } from "../lib/edl";
 
-type Config = { project: string; proxy?: boolean; version?: number };
+/** `source`: play the cut from the whole recording (`out/proxy/source.mp4`, version `sourceVersion`). */
+type Config = { project: string; proxy?: boolean; version?: number; source?: boolean; sourceVersion?: number };
 const config = (window as unknown as { __EDITOR_PREVIEW__: Config })
   .__EDITOR_PREVIEW__;
 
@@ -199,8 +200,8 @@ const keepCopy = (url: string, blob: Blob) => {
   return inStore<unknown>("readwrite", (s) => s.put({ v, blob }, path));
 };
 
-const localCopy = async (rel: string, onProgress: (got: number, total: number) => void): Promise<string> => {
-  const url = `${staticFile(`${config.project}/${rel}`)}?v=${config.version ?? 0}`;
+const localCopy = async (rel: string, onProgress: (got: number, total: number) => void, version = config.version ?? 0): Promise<string> => {
+  const url = `${staticFile(`${config.project}/${rel}`)}?v=${version}`;
   try {
     const hit = await keptCopy(url);
     if (hit) return URL.createObjectURL(hit);
@@ -227,6 +228,14 @@ const localMedia = async (props: FinalProps, onProgress: (pct: number, label: st
   const layout = props.layout;
   const end = props.edl?.out_s ?? Infinity;
   const talkingOnly = !!layout && !layout.phoneRec && !layout.window && (layout.full ?? []).some((r) => r.from <= 0.05 && r.to >= end - 0.05);
+  if (talkingOnly && config.source) {
+    // Instant cut previews: the whole recording, cut here from the edit list, so cut changes need no new download.
+    const v = config.sourceVersion ?? 0;
+    const source = await localCopy("out/proxy/source.mp4", (got, total) => {
+      onProgress(total ? Math.min(99, Math.round((got / total) * 100)) : 0, `${Math.round(got / 1e6)} of ${total ? Math.round(total / 1e6) : "?"} MB`);
+    }, v);
+    return { source };
+  }
   const names = talkingOnly ? ["talking"] : ["talking", "screen"];
   const sizes: Record<string, [number, number]> = {};
   const report = () => {
@@ -244,7 +253,7 @@ const localMedia = async (props: FinalProps, onProgress: (pct: number, label: st
   return Object.fromEntries(urls.filter(([, u]) => u)) as { talking?: string; screen?: string };
 };
 
-let media: Promise<{ talking?: string; screen?: string } | undefined> | null = null;
+let media: Promise<{ talking?: string; screen?: string; source?: string } | undefined> | null = null;
 
 const load = async (onProgress: (pct: number, label: string) => void): Promise<Loaded> => {
   const input = {

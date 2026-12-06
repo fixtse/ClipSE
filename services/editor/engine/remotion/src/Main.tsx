@@ -11,6 +11,7 @@ import {
   spring,
   useCurrentFrame,
   useVideoConfig,
+  Video,
 } from "remotion";
 import { CameraCrop, Card, FaceContext } from "./lib/camera";
 import { CutWord, Edl, loadEdl, projectFile } from "./lib/edl";
@@ -150,7 +151,12 @@ export type MainProps = {
   silent?: boolean;
   proxy?: boolean;
   /** URLs that replace the cut videos (the live preview's local copies of the proxies). */
-  media?: { talking?: string; screen?: string };
+  /**
+   * Preview-only local media. `source`: the whole recording (`out/proxy/source.mp4`, on the edit list's source
+   * timeline); when set, the talking head is cut from it here, segment by segment, so a changed edit list plays
+   * without rendering the cut.
+   */
+  media?: { talking?: string; screen?: string; source?: string };
   scenesOnly?: boolean;
   resolveLayer?: "picture" | "graphics" | "dialogue" | "music" | "effects";
 };
@@ -226,6 +232,30 @@ const ImagePanel: React.FC<{
     </AbsoluteFill>
   );
 };
+
+/**
+ * The talking head cut live from the source recording: one video per edit-list segment, each starting at its source
+ * frame (premounted a little early so the jump to the next segment is ready when it comes).
+ */
+const SourceCut: React.FC<{ src: string; edl: Edl; muted: boolean; style: React.CSSProperties }> = ({ src, edl, muted, style }) => (
+  <>
+    {edl.segments.map((sg) => {
+      const n = sg.n_out ?? sg.src_end - sg.src_start;
+      return n > 0 ? (
+        <Sequence key={`${sg.out_start}-${sg.src_start}`} from={sg.out_start} durationInFrames={n} premountFor={20}>
+          <Video
+            src={src}
+            trimBefore={sg.src_start}
+            muted={muted}
+            playbackRate={sg.rate ?? 1}
+            pauseWhenBuffering={false}
+            style={{ position: "absolute", inset: 0, ...style }}
+          />
+        </Sequence>
+      ) : null;
+    })}
+  </>
+);
 
 export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib = {}, silent, proxy, media, scenesOnly, resolveLayer }) => {
   const frame = useCurrentFrame();
@@ -307,6 +337,13 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
   // screen and face-card videos as well triples the decoding, which can lock up the browser preview.
   const talkingOnly =
     !layout.phoneRec && !win && layout.full.some((r) => r.from <= 0.05 && r.to >= edl.out_s - 0.05);
+  // In the live preview of a talking-head edit, cut the camera from the whole recording (see SourceCut).
+  const talkingVideo = (muted: boolean, style: React.CSSProperties) =>
+    media?.source && talkingOnly ? (
+      <SourceCut src={media.source} edl={edl} muted={muted} style={style} />
+    ) : (
+      <OffthreadVideo src={talking} muted={muted} style={style} />
+    );
   const cardBox = (opacity = 1) => (
     <div style={{ position: "absolute", left: card.x * width, top: card.y * height, width: bw, height: bh, opacity }}>
       {layout.cardEdge ? (
@@ -367,16 +404,9 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
         <AbsoluteFill style={{ overflow: "hidden" }}>
           {Math.abs(rf.dx) > 0.001 ? (
             // Fills the edge the side reframe uncovers: the same shot, enlarged, blurred and dimmed.
-            <OffthreadVideo
-              src={talking}
-              muted
-              style={{ position: "absolute", width: "100%", height: "100%", objectFit: "cover", transform: "scale(1.25)", filter: "blur(40px) brightness(0.55) saturate(0.8)" }}
-            />
+            talkingVideo(true, { position: "absolute", width: "100%", height: "100%", objectFit: "cover", transform: "scale(1.25)", filter: "blur(40px) brightness(0.55) saturate(0.8)" })
           ) : null}
-          <OffthreadVideo
-            src={talking}
-            muted={!talkingOnly || muteVideo}
-            style={{
+          {talkingVideo(!talkingOnly || muteVideo, {
               width: "100%",
               height: "100%",
               objectFit: "cover",
@@ -385,8 +415,7 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
               // ~95% (chin) of the height, and scaling about 80% keeps both in frame up to 1.2x.
               transformOrigin: `${card.faceX * 100}% 90%`,
               filter: sp > 0.001 ? `blur(${34 * sp}px) brightness(${1 - 0.62 * sp}) saturate(${1 - 0.45 * sp})` : undefined,
-            }}
-          />
+          })}
         </AbsoluteFill>
       ) : null}
       {resolveLayer !== "picture" ? foreground : null}

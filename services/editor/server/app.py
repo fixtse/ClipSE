@@ -23,7 +23,7 @@ from .catalog import catalog, valid_font
 from .compose import compose
 from .config import settings
 from .jobs import Job, Runner
-from .steps import AUDIO_EXTS, STEPS, broll_clips_for, has_screen, images_for, layout_mode, resolve_destination, sfx_library
+from .steps import AUDIO_EXTS, STEPS, media_current, broll_clips_for, has_screen, images_for, layout_mode, resolve_destination, sfx_library
 from .timeline import Timeline
 from .workspace import (EditError, Workspace, atomic_write, bump, checked_media, link_inputs, new_state, now,
                         stage_done, stage_failed, stage_view)
@@ -355,7 +355,23 @@ def _cut_state(w: Workspace, h: dict[str, list] | None = None) -> dict[str, Any]
     bg = built.get("gapKinds") or {}
     changed = {k: v for k, v in (now["gapKinds"] or {}).items() if bg.get(k) != v} if built else {}
     return {"undo": len(h["undo"]), "redo": len(h["redo"]), "removed": removed, "gapKinds": now["gapKinds"],
-            "changedGaps": changed, "pending": pending}
+            "changedGaps": changed, "pending": pending, "instant": _instant(w), "mediaCurrent": media_current(w)}
+
+
+def _instant(w: Workspace) -> bool:
+    """Cut changes can be previewed without rendering: there is a source preview copy and no screen recording."""
+    return (w.out / "proxy" / "source.mp4").exists() and not has_screen(w.load())
+
+
+def _refit(w: Workspace, result: dict[str, Any]) -> dict[str, Any]:
+    """With instant previews, apply a cut change right away (a few seconds, no rendering)."""
+    if not _instant(w):
+        return result
+    try:
+        job = runner.submit(w, "refit", {})
+    except RuntimeError:
+        return result
+    return {**result, "job": job.view(), "state": {**result.get("state", {}), "pending": True}}
 
 
 def _record(edit_id: str, fn) -> dict[str, Any]:
@@ -366,7 +382,7 @@ def _record(edit_id: str, fn) -> dict[str, Any]:
     h = _cut_history(w)
     h = {"undo": [*h["undo"], before][-30:], "redo": []}
     atomic_write(w.work / "cut_history.json", json.dumps(h))
-    return {**result, "state": _cut_state(w, h)}
+    return _refit(w, {**result, "state": _cut_state(w, h)})
 
 
 @app.get("/edits/{edit_id}/cut-history", dependencies=[Depends(authorized)])
@@ -415,7 +431,7 @@ def step_cut_history(edit_id: str, direction: str) -> dict[str, Any]:
     h[other].append(current)
     h = {"undo": h["undo"][-30:], "redo": h["redo"][-30:]}
     atomic_write(w.work / "cut_history.json", json.dumps(h))
-    return {**result, "state": _cut_state(w, h)}
+    return _refit(w, {**result, "state": _cut_state(w, h)})
 
 
 @app.get("/edits/{edit_id}/pauses", dependencies=[Depends(authorized)])
@@ -658,9 +674,12 @@ def preview_info(edit_id: str) -> dict[str, Any]:
     if not w.exists():
         raise HTTPException(404, "Edit not found")
     proxy = w.out / "proxy" / "talking_cut.mp4"
+    source = w.out / "proxy" / "source.mp4"
     return {"theme": _theme(edit_id), "built": (w.out / "edl.json").exists(), "proxy": proxy.exists(),
             # Changes with every build, so the browser can keep its copy of the proxies until then.
-            "version": int(proxy.stat().st_mtime) if proxy.exists() else 0}
+            "version": int(proxy.stat().st_mtime) if proxy.exists() else 0,
+            # The whole recording, which the preview cuts itself from the edit list (no rebuild per cut change).
+            "source": _instant(w), "sourceVersion": int(source.stat().st_mtime) if source.exists() else 0}
 
 
 @app.get("/preview/preview.js", dependencies=[Depends(authorized)])

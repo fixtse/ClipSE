@@ -121,6 +121,73 @@ def prepare(ctx: Context) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- build: EDL + cut media + verify + QA
+def _edl_stamp(ctx: Context) -> str:
+    """Identifies the edit list's cut (its segments), to tell whether the cut media matches it."""
+    import hashlib
+    segs = (ctx.ws.json("out/edl.json", {}) or {}).get("segments") or []
+    return hashlib.sha1(json.dumps(segs, sort_keys=True).encode()).hexdigest()
+
+
+def _mark_media(ctx: Context) -> None:
+    atomic_write(ctx.ws.work / "media_edl.txt", _edl_stamp(ctx))
+
+
+def media_current(ws) -> bool:
+    """The rendered cut (`out/talking_cut.mp4` and its proxy) matches the edit list. The live editor refits the edit
+    list without rendering, so drafts and exports re-cut the media first when it does not."""
+    stamp = ws.work / "media_edl.txt"
+    return stamp.exists() and (ws.out / "talking_cut.mp4").exists() and \
+        stamp.read_text().strip() == __import__("hashlib").sha1(json.dumps(
+            (ws.json("out/edl.json", {}) or {}).get("segments") or [], sort_keys=True).encode()).hexdigest()
+
+
+def _ensure_cut_media(ctx: Context) -> None:
+    if media_current(ctx.ws):
+        return
+    ctx.progress(0.01, "Cutting the camera for the latest cut")
+    _color_env(ctx)
+    ctx.run(vcut(ctx, "render", ctx.ws.id), "Cut media")
+    ctx.run(vcut(ctx, "proxy", ctx.ws.id), "Preview copies")
+    _mark_media(ctx)
+
+
+def source_proxy(ctx: Context) -> dict[str, Any]:
+    """The small graded copy of the whole recording the live preview plays any cut from (`out/proxy/source.mp4`)."""
+    require(ctx, "out/edl.json", "Build the cut first")
+    if has_screen(state(ctx)):
+        raise StepFailed("Instant cut previews need a talking-head-only edit")
+    _color_env(ctx)
+    ctx.progress(0.02, "Making the preview copy of the recording")
+    ctx.run(vcut(ctx, "source-proxy", ctx.ws.id), "Source preview copy", on_line=_chunk_progress(0.02, 0.95))
+    f = ctx.ws.out / "proxy" / "source.mp4"
+    return {"file": "out/proxy/source.mp4", "sizeMB": round(f.stat().st_size / 1e6, 1) if f.exists() else 0}
+
+
+def refit(ctx: Context) -> dict[str, Any]:
+    """Apply the keep list in seconds, without rendering: new edit list and cut transcript, the camera layout and the
+    plan refitted to them. The live preview plays it from the source preview copy; renders re-cut the media first."""
+    _apply_pause_style(ctx)
+    ctx.progress(0.1, "Edit list")
+    ctx.run(vcut(ctx, "edl", ctx.ws.id), "Edit list")
+    edl = ctx.ws.json("out/edl.json", {}) or {}
+    out_s = edl.get("out_s", 0)
+    if layout_mode(state(ctx)) == "full" and not has_screen(state(ctx)):
+        layout = ctx.ws.json("out/layout.json", {}) or {}
+        full = layout.get("full") or []
+        if len(full) <= 1:  # the whole video is the talking head: stretch that range over the new length
+            layout["full"] = [{"from": 0, "to": out_s + 1, "note": "talking head"}]
+            atomic_write(ctx.ws.out / "layout.json", json.dumps(layout, indent=2) + "\n")
+    ctx.run(vcut(ctx, "transcript", ctx.ws.id), "Cut transcript", ok_codes=(0, 1))
+    v = dec_view(ctx.ws)
+    atomic_write(ctx.ws.work / "built_keeps.json", json.dumps({"keeps": v["keeps"], "gapKinds": v["gapKinds"]}))
+    warnings: list[str] = []
+    plan = ctx.ws.json("plan.json")
+    if isinstance(plan, dict) and plan:
+        ctx.progress(0.6, "Fitting the graphics to the new cut")
+        warnings = compose_current(ctx, plan, build_music=False).get("warnings", [])[:10]
+    return {"cutS": round(out_s, 2), "segments": len(edl.get("segments", [])), "warnings": warnings}
+
+
 def build(ctx: Context) -> dict[str, Any]:
     st = state(ctx)
     decisions = ctx.ws.json("work/decisions.json", {})
@@ -140,6 +207,11 @@ def build(ctx: Context) -> dict[str, Any]:
     # 720p copies for the live preview: the full-resolution cut is too heavy to stream and decode in a browser.
     ctx.progress(0.55, "Making the 720p preview copies")
     ctx.run(vcut(ctx, "proxy", ctx.ws.id), "Preview copies")
+    _mark_media(ctx)
+    if not has_screen(st) and not (ctx.ws.out / "proxy" / "source.mp4").exists():
+        # Once per edit: lets the live editor preview later cut changes without rebuilding.
+        ctx.progress(0.57, "Making the preview copy of the whole recording")
+        ctx.run(vcut(ctx, "source-proxy", ctx.ws.id), "Source preview copy")
     if layout_mode(st) == "full" and not (ctx.ws.out / "layout.json").exists():
         # No screen recording: preview the talking head full frame, not a screen with a face card over it.
         out_s = (ctx.ws.json("out/edl.json", {}) or {}).get("out_s", 0)
@@ -388,6 +460,7 @@ def _render_env(ctx: Context) -> None:
 def draft(ctx: Context) -> dict[str, Any]:
     st = state(ctx)
     require(ctx, "out/edl.json", "Build the cut first")
+    _ensure_cut_media(ctx)
     plan = ctx.ws.json("plan.json") or {"layout": {"mode": layout_mode(st)}}
     plan = {**plan, "visuals": {**(plan.get("visuals") or {}), "faceTrack": False}}
     ctx.progress(0.02, "Applying the plan")
@@ -410,6 +483,7 @@ def final(ctx: Context) -> dict[str, Any]:
     composed = compose_current(ctx, plan, build_music=True)
     _render_env(ctx)
     ctx.progress(0.05, "Re-cutting the camera at full resolution")
+    _ensure_cut_media(ctx)  # the screen cut and preview copies follow the latest cut too
     ctx.run(vcut(ctx, "render", ctx.ws.id, "--only", "talking", "--talking-height", "1080" if hd else "0"),
             "Full-resolution camera")
     layout = ctx.ws.json("out/layout.json", {})
@@ -435,6 +509,7 @@ def resolve_destination(settings, options: dict[str, Any]) -> Path:
 
 
 def resolve_export(ctx: Context) -> dict[str, Any]:
+    _ensure_cut_media(ctx)
     st = state(ctx)
     dest = resolve_destination(ctx.settings, ctx.job.options)
     dest.mkdir(parents=True, exist_ok=True)
@@ -490,6 +565,7 @@ def resolve_export(ctx: Context) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- shorts
 def short(ctx: Context) -> dict[str, Any]:
+    _ensure_cut_media(ctx)
     st = state(ctx)
     require(ctx, "out/transcript_cut.json", "Build the cut first")
     o = ctx.job.options
@@ -535,6 +611,7 @@ def short(ctx: Context) -> dict[str, Any]:
 
 # ---------------------------------------------------------------- stills for visual checks
 def stills(ctx: Context) -> dict[str, Any]:
+    _ensure_cut_media(ctx)
     require(ctx, "out/edl.json", "Build the cut first")
     times = [float(t) for t in ctx.job.options.get("times") or []][:12]
     if not times:
@@ -602,6 +679,8 @@ def export(ctx: Context) -> dict[str, Any]:
 STEPS = {
     "prepare": prepare,
     "build": build,
+    "refit": refit,
+    "source-proxy": source_proxy,
     "visuals": visuals,
     "draft": draft,
     "final": final,

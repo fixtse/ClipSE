@@ -405,3 +405,42 @@ def make_proxy(project: Project, name: str) -> Path:
          "-g", "30", "-movflags", "+faststart", *audio_args, str(dst)])
     print(f"[render] {name}: 720p draft proxy in {time.time() - t0:.0f}s", flush=True)
     return dst
+
+
+SOURCE_PROXY_HEIGHT = 540
+SOURCE_PROXY_BITRATE = "600k"
+
+
+def make_source_proxy(project: Project) -> Path:
+    """A small, graded copy of the whole talking-head recording (`out/proxy/source.mp4`) on the master-audio timeline
+    (time t here = source time t in the edit list), so the live preview can play any cut straight from it: changing the
+    cut then needs no render. 540p at ~600 kb/s, a keyframe every 0.5 s for quick jumps between segments, mono AAC."""
+    probe = load_json(project.work / "probe.json")
+    edl = load_json(project.out / "edl.json")
+    fps, fpsf = edl["fps"], edl["fps_float"]
+    info, seek = probe["talking"], probe.get("seek", {}).get("talking", 0.0)
+    src = project.talking
+    if info.get("vfr") or seek < 0:
+        src = cfr_copy(src, project.work / "talking_cfr.mp4", fps, seek, probe["duration"], info)
+        seek = 0.0
+    n = int(probe["duration"] * fpsf)
+    step = int(round(fpsf * 60))
+    segs = [{"src_start": a, "src_end": min(a + step, n), "out_start": a} for a in range(0, n, step)]
+    t0 = time.time()
+    full = project.work / "source_full.mp4"
+    print(f"[render] source proxy: grading {probe['duration'] / 60:.0f} min of the recording at {SOURCE_PROXY_HEIGHT}p…",
+          flush=True)
+    render_one(src, project.work / "master.wav", full, {**edl, "segments": segs, "out_frames": n}, info, "auto",
+               seek=seek, max_height=SOURCE_PROXY_HEIGHT, work=project.work, name="source", grade=True)
+    dst = project.out / "proxy" / "source.mp4"
+    ensure_writable(dst)
+    dst.parent.mkdir(exist_ok=True)
+    tmp = dst.with_suffix(".part.mp4")
+    run(["ffmpeg", "-v", "error", "-y", *hw.decode_args(), "-i", str(full),
+         *hw.encoder_args(SOURCE_PROXY_BITRATE, quality="proxy"),
+         *(["-maxrate", SOURCE_PROXY_BITRATE, "-bufsize", SOURCE_PROXY_BITRATE] if hw.profile()["video"]["encoder"] == "x264" else []),
+         "-g", str(int(round(fpsf / 2))), "-movflags", "+faststart", "-c:a", "aac", "-b:a", "96k", "-ac", "1", str(tmp)])
+    tmp.replace(dst)
+    full.unlink(missing_ok=True)
+    print(f"[render] source proxy: {dst.stat().st_size / 1e6:.0f} MB in {time.time() - t0:.0f}s", flush=True)
+    return dst

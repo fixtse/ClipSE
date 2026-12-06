@@ -260,6 +260,11 @@ def cmd_proxy(p: Project, args) -> None:
         make_proxy(p, name)
 
 
+def cmd_source_proxy(p: Project, args) -> None:
+    from .render import make_source_proxy
+    make_source_proxy(p)
+
+
 def cmd_qa(p: Project, args) -> None:
     from .qa import qa
     qa(p, src=args.src, model_name=args.model, diff=not args.no_diff, language=args.language)
@@ -364,6 +369,8 @@ def main() -> None:
 
     sp = add("proxy", cmd_proxy, "(re)build 720p draft proxies in out/proxy/")
     sp.add_argument("--only", choices=["talking", "screen"])
+
+    add("source-proxy", cmd_source_proxy, "small graded copy of the whole recording for the live preview")
 
     sp = add("qa", cmd_qa, "independent re-transcription of the cut -> out/qa.md + qa_heard.md")
     sp.add_argument("--src", help="audio/video to check (default work/cut_master.wav)")
