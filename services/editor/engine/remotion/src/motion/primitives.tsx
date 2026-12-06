@@ -12,6 +12,16 @@ import { FocusBox, isScene, MotionItem } from "./types";
  * readable, and synced without copying any fixed visual aesthetic.
  */
 
+/**
+ * Reveal times for a list's rows, kept in reading order: a row never appears before the one above it (at least
+ * `gap` s after it), even when its spoken anchor comes earlier (a name said twice, or a cue that lands early).
+ */
+export const inOrder = (ats: number[], gap = 0.3) => {
+  const out: number[] = [];
+  for (const a of ats) out.push(out.length ? Math.max(a, out[out.length - 1] + gap) : a);
+  return out;
+};
+
 export const CLAMP = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const EXPO_OUT = Easing.bezier(0.16, 1, 0.3, 1);
 const IN_OUT = Easing.bezier(0.65, 0, 0.35, 1);

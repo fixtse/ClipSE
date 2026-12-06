@@ -1,5 +1,5 @@
 import React from "react";
-import { fitLine, sprSec, useChainPhase, useMotionTime } from "../primitives";
+import { fitLine, inOrder, sprSec, useChainPhase, useMotionTime } from "../primitives";
 import { SPRING_IN, theme } from "../theme";
 import { MotionItem } from "../types";
 
@@ -16,6 +16,7 @@ export const CalloutSample: React.FC<{ item: MotionItem }> = ({ item }) => {
   const side = item.side ?? "left";
   const maxW = 760;
 
+  const ats = inOrder(lines.map((l, i) => l.at ?? (item.from as number) + i * 0.2), 0.2);
   return (
     <div
       style={{
@@ -34,7 +35,7 @@ export const CalloutSample: React.FC<{ item: MotionItem }> = ({ item }) => {
       }}
     >
       {lines.map((l, i) => {
-        const at = l.at ?? (item.from as number) + i * 0.2;
+        const at = ats[i];
         const p = sprSec(frame, fps, at, SPRING_IN);
         const fitted = fitLine(l.text, i === 0 ? 84 : 62, maxW);
         return (

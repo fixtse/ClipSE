@@ -365,6 +365,14 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
     <>
       {full ? (
         <AbsoluteFill style={{ overflow: "hidden" }}>
+          {Math.abs(rf.dx) > 0.001 ? (
+            // Fills the edge the side reframe uncovers: the same shot, enlarged, blurred and dimmed.
+            <OffthreadVideo
+              src={talking}
+              muted
+              style={{ position: "absolute", width: "100%", height: "100%", objectFit: "cover", transform: "scale(1.25)", filter: "blur(40px) brightness(0.55) saturate(0.8)" }}
+            />
+          ) : null}
           <OffthreadVideo
             src={talking}
             muted={!talkingOnly || muteVideo}

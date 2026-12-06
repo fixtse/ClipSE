@@ -1,5 +1,5 @@
 import React from "react";
-import { fitLine, sprSec, Stage, useMotionTime } from "../primitives";
+import { fitLine, inOrder, sprSec, Stage, useMotionTime } from "../primitives";
 import { SPRING_IN, SPRING_POP, theme } from "../theme";
 import { MotionItem } from "../types";
 import { Badge, BrandCard, Icon, INK, RULE, toneOf } from "./cards";
@@ -28,6 +28,7 @@ export const PopupList: React.FC<{ item: MotionItem }> = ({ item }) => {
     icon === "question" ? "concern" : icon === "check" ? "positive" : "accent",
   );
   const cardP = sprSec(frame, fps, from, SPRING_IN);
+  const ats = inOrder(items.map((e, i) => (typeof e.at === "number" ? e.at : from + 0.35 + i * 0.45)));
   return (
     <Stage item={item} pip="none">
       <div
@@ -58,8 +59,7 @@ export const PopupList: React.FC<{ item: MotionItem }> = ({ item }) => {
               </div>
             ) : null}
             {items.map((e, i) => {
-              const at =
-                typeof e.at === "number" ? e.at : from + 0.35 + i * 0.45;
+              const at = ats[i];
               const p = sprSec(frame, fps, at, SPRING_POP);
               const badge = sprSec(frame, fps, at + 0.08, {
                 damping: 9,

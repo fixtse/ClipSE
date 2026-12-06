@@ -1,6 +1,6 @@
 import React from "react";
 import { AbsoluteFill } from "remotion";
-import { fitLine, sprSec, Stage, useMotionTime } from "../primitives";
+import { fitLine, inOrder, sprSec, Stage, useMotionTime } from "../primitives";
 import { SPRING_IN, SPRING_POP, theme } from "../theme";
 import { MotionItem } from "../types";
 
@@ -17,6 +17,7 @@ export const SceneSteps: React.FC<{ item: MotionItem }> = ({ item }) => {
   const steps = ((item.steps as Step[] | undefined) ?? []).slice(0, 6);
   const titleP = sprSec(frame, fps, from, SPRING_IN);
   const titleFit = fitLine(title, 76, 1400);
+  const ats = inOrder(steps.map((s, i) => (typeof s.at === "number" ? s.at : from + 0.45 + i * 0.5)));
   return (
     <Stage item={item} pip={(item.pip as "right" | "none" | undefined) ?? "none"}>
       <AbsoluteFill style={{ justifyContent: "center", padding: "0 220px", fontFamily: theme.font }}>
@@ -37,7 +38,7 @@ export const SceneSteps: React.FC<{ item: MotionItem }> = ({ item }) => {
         ) : null}
         <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
           {steps.map((s, i) => {
-            const at = typeof s.at === "number" ? s.at : from + 0.45 + i * 0.5;
+            const at = ats[i];
             const p = sprSec(frame, fps, at, SPRING_POP);
             const fit = fitLine(s.text, 52, 1180);
             return (
