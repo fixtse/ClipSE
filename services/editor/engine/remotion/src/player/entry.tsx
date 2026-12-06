@@ -350,6 +350,11 @@ const timelineOf = async ({ props, fps, durationInFrames }: Loaded) => {
 
 const App: React.FC = () => {
   const ref = useRef<PlayerRef>(null);
+  /**
+   * Stretches (seconds, [from, to)) the live editor's pending cuts remove: playback jumps over them, so changes can be
+   * heard before the cut is rebuilt.
+   */
+  const skips = useRef<[number, number][]>([]);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
@@ -382,7 +387,7 @@ const App: React.FC = () => {
         event.source !== window.parent
       )
         return;
-      const data = event.data as { type?: string; t?: number };
+      const data = event.data as { type?: string; t?: number; ranges?: [number, number][] };
       const player = ref.current;
       if (data.type === "reload") {
         resume.current = player
@@ -404,6 +409,10 @@ const App: React.FC = () => {
             ),
           ),
         );
+      } else if (data.type === "skips" && Array.isArray(data.ranges)) {
+        skips.current = data.ranges
+          .filter((x) => Array.isArray(x) && x[1] > x[0])
+          .sort((a, b) => a[0] - b[0]);
       } else if (data.type === "play") player?.play();
       else if (data.type === "pause") player?.pause();
     };
@@ -430,6 +439,14 @@ const App: React.FC = () => {
         playing: player.isPlaying(),
       });
     const onFrame = () => {
+      if (player.isPlaying() && skips.current.length) {
+        const t = player.getCurrentFrame() / loaded.fps;
+        const hit = skips.current.find(([a, b]) => t >= a && t < b);
+        if (hit) {
+          player.seekTo(Math.min(loaded.durationInFrames - 1, Math.ceil(hit[1] * loaded.fps)));
+          return;
+        }
+      }
       const now = performance.now();
       if (now - last > 120) {
         last = now;
