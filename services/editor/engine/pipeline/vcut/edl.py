@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 
+import re
+
 import numpy as np
 
 from .analyze import load_decisions, punct_class
@@ -25,6 +27,11 @@ CONTINUES = {"that", "which", "who", "whom", "whose", "will", "would", "to", "of
              "where", "when", "while", "if", "is", "are", "was", "were", "means", "mean"}
 PAUSE_EDGE_DB = 16.0
 FLOW_TOPIC = {"flow": 0.35, "topic": 0.85}
+
+
+def _spoken_number(w: str) -> bool:
+    """"250", "2,000", "3.5", "20%", "$40": a number said in words, not a model name like "ONX3248G035"."""
+    return re.fullmatch(r"[$€£]?\d[\d,.]*(%|st|nd|rd|th|s|k|m)?[.,;:!?]?", w.strip()) is not None
 
 
 class Pauses:
@@ -201,8 +208,10 @@ def build_edl(project: Project) -> dict:
         if kind == "keep" and adjacent:
             continue
         # Spoken numbers ("two hundred and fifty five" -> "255") are one token the aligner can't time: it squeezes the
-        # word and its tail ("five") lands in what looks like the pause after it. Never trim next to a number.
-        if adjacent and (any(c.isdigit() for c in words[a]["w"]) or any(c.isdigit() for c in words[b]["w"])):
+        # word and its tail ("five") lands in what looks like a short pause after it. Leave short gaps next to a plain
+        # number alone; model names with digits ("ONX3248G035") and real long silences are trimmed as usual.
+        if adjacent and (_spoken_number(words[a]["w"]) or _spoken_number(words[b]["w"])) and \
+                words[b]["start"] - words[a]["end"] < 1.2:
             continue
         pa = pauses.after(a)
         pb = pauses.after(b - 1)

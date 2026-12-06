@@ -378,6 +378,11 @@ def _qa_spots(w: Workspace) -> list[dict[str, Any]]:
         t, end = float(s.get("t", 0)), float(s.get("end", s.get("t", 0)))
         near = [{"w": x["w"], "start": x["start"], "src": x["src_i"]} for x in words
                 if x.get("src_i") is not None and x["end"] >= t - 0.4 and x["start"] <= end + 0.4]
+        # Always include the last words before the spot: in a long silence they are further back than 0.4 s, and the
+        # word right before a pause is what "Shorten pause" attaches to.
+        before = [{"w": x["w"], "start": x["start"], "src": x["src_i"]} for x in words
+                  if x.get("src_i") is not None and x["start"] < t and x["end"] < t - 0.4][-3:]
+        near = before + near
         out.append({"index": i, "t": t, "end": end, "severity": s.get("severity", "low"), "flags": s.get("flags", []),
                     "words": near[:80], "verdict": verdicts.get(f"{t:.2f}")})
     return out
