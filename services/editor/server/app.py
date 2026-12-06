@@ -383,18 +383,25 @@ def put_qa_verdict(edit_id: str, index: int, body: dict[str, Any]) -> dict[str, 
     if not 0 <= index < len(spots):
         raise EditError("QA spot not found", 404)
     verdict = body.get("verdict")
-    if verdict not in ("fine", "remove", None):
-        raise EditError("Verdict must be fine, remove or null", 400)
+    if verdict not in ("fine", "remove", "shorten", None):
+        raise EditError("Verdict must be fine, remove, shorten or null", 400)
     result: dict[str, Any] = {}
     if verdict == "remove":
         drop = {int(i) for i in body.get("words") or []}
         if not drop:
             raise EditError("Pick the words to remove", 400)
         result = _decide(edit_id, lambda ws_: dec.remove_words(ws_, drop))
+    if verdict == "shorten":
+        # Relabel the pause after this word (default: a new sentence on the same topic) so the next build trims it.
+        after, kind = int(body.get("after", -1)), str(body.get("kind") or "flow")
+        result = _decide(edit_id, lambda ws_: dec.apply_pauses(ws_, {"labels": [{"after": after, "kind": kind}]}))
+        if not result.get("labelled"):
+            raise EditError("That pause is not in the keep list", 400)
     key = f"{float(spots[index].get('t', 0)):.2f}"
     verdicts = w.json("out/qa_verdicts.json", {}) or {}
     if verdict:
-        verdicts[key] = {"verdict": verdict, "words": sorted(int(i) for i in body.get("words") or [])}
+        verdicts[key] = {"verdict": verdict, "words": sorted(int(i) for i in body.get("words") or [])
+                         if verdict == "remove" else ([int(body["after"])] if verdict == "shorten" else [])}
     else:
         verdicts.pop(key, None)
     atomic_write(w.out / "qa_verdicts.json", json.dumps(verdicts, indent=2) + "\n")
