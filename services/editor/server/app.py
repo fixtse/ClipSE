@@ -357,6 +357,8 @@ def get_cut(edit_id: str) -> dict[str, Any]:
         "qa": w.text("out/qa.md", 60_000),
         "qaHeard": w.text("out/qa_heard.md", 200_000),
         "qaSpots": _qa_spots(w),
+        # Same as preview-info's `version`: the browser keeps one copy of the proxy per build.
+        "proxyVersion": int(p.stat().st_mtime) if (p := w.out / "proxy" / "talking_cut.mp4").exists() else 0,
     }
 
 
@@ -557,8 +559,10 @@ def preview_info(edit_id: str) -> dict[str, Any]:
     w = ws(edit_id)
     if not w.exists():
         raise HTTPException(404, "Edit not found")
-    return {"theme": _theme(edit_id), "built": (w.out / "edl.json").exists(),
-            "proxy": (w.out / "proxy" / "talking_cut.mp4").exists()}
+    proxy = w.out / "proxy" / "talking_cut.mp4"
+    return {"theme": _theme(edit_id), "built": (w.out / "edl.json").exists(), "proxy": proxy.exists(),
+            # Changes with every build, so the browser can keep its copy of the proxies until then.
+            "version": int(proxy.stat().st_mtime) if proxy.exists() else 0}
 
 
 @app.get("/preview/preview.js", dependencies=[Depends(authorized)])

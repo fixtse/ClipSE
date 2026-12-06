@@ -149,6 +149,8 @@ export type MainProps = {
   motionFile?: string;
   silent?: boolean;
   proxy?: boolean;
+  /** URLs that replace the cut videos (the live preview's local copies of the proxies). */
+  media?: { talking?: string; screen?: string };
   scenesOnly?: boolean;
   resolveLayer?: "picture" | "graphics" | "dialogue" | "music" | "effects";
 };
@@ -225,7 +227,7 @@ const ImagePanel: React.FC<{
   );
 };
 
-export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib = {}, silent, proxy, scenesOnly, resolveLayer }) => {
+export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib = {}, silent, proxy, media, scenesOnly, resolveLayer }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   if (!edl || !layout) return null;
@@ -268,8 +270,8 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
       : 0;
 
   const dir = proxy ? "out/proxy" : "out";
-  const talking = projectFile(project, `${dir}/talking_cut.mp4`);
-  const screen = projectFile(project, `${dir}/screen_cut.mp4`);
+  const talking = media?.talking ?? projectFile(project, `${dir}/talking_cut.mp4`);
+  const screen = media?.screen ?? projectFile(project, `${dir}/screen_cut.mp4`);
   const card = { ...layout.card, faceX: faceAt(layout, t) };
 
   let zoom = 1;

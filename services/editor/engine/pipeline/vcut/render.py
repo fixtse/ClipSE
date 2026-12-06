@@ -7,6 +7,7 @@ time-stretching (`atempo`) on sped-up segments.
 from __future__ import annotations
 
 import bisect
+import os
 import concurrent.futures as cf
 import threading
 import shutil
@@ -19,12 +20,13 @@ import numpy as np
 import soundfile as sf
 
 from . import audio, hw
-from .color import camera_filter, tone_filter
+from .color import camera_filter, grade_filter, tone_filter
 from .common import Project, ensure_writable, load_json, run
 
 FADE = 0.004  # 4 ms raised-cosine fade out / fade in at each join
 CFR_CHUNK_S = 30
-PROXY_BITRATE = {"talking": "6M", "screen": "3M"}
+# Kept small: the live preview downloads these over the internet (about 200 MB for a 13-minute talking cut).
+PROXY_BITRATE = {"talking": "1800k", "screen": "1200k"}
 
 
 def seg_len(sg: dict) -> int:
@@ -246,9 +248,17 @@ def render_one(src: Path, wav: Path, dst: Path, edl: dict, info: dict, encoder: 
     fps = edl["fps"]
     fpsf = edl["fps_float"]
     w, h, scale = _out_size(info, max_height)
-    scale = (camera_filter(src) if grade else tone_filter(src)) + scale
+    gpu = hw.filter_device_args()
+    # GPU tone mapping (libplacebo) retimes frames and drops some at the jumps `select` leaves, so it runs on the
+    # continuous frames right after `fps`; the CPU chain runs after `select`, on only the kept frames.
+    pre = tone_filter(src, gpu=True) if gpu else ""
+    if pre != tone_filter(src, gpu=False) and pre:
+        scale = (grade_filter() if grade else "") + scale
+    else:
+        pre = ""
+        scale = (camera_filter(src) if grade else tone_filter(src)) + scale
     venc = _venc(encoder, w, h, fpsf)
-    dec = hw.decode_args()
+    dec = [*gpu, *hw.decode_args()]
     cdir = (work or dst.parent) / f"chunks_{name}"
     cdir.mkdir(parents=True, exist_ok=True)
     for old in cdir.glob("*"):
@@ -263,8 +273,9 @@ def render_one(src: Path, wav: Path, dst: Path, edl: dict, info: dict, encoder: 
             out = ensure_writable(cdir / f"{i:04d}.mp4")
             run([
                 "ffmpeg", "-y", "-v", "error", *dec,
-                "-ss", f"{max(seek + (cs - 0.3) / fpsf, 0):.4f}", "-i", str(src), "-an",
-                "-vf", f"setpts=PTS-STARTPTS,fps={fps}:round=near,select='eq(n,0)',loop=loop={n - 1}:size=1:start=0,"
+                # Bounded input: filters that look ahead (GPU tone mapping) would otherwise read to the end of the file.
+                "-ss", f"{max(seek + (cs - 0.3) / fpsf, 0):.4f}", "-t", "2", "-i", str(src), "-an",
+                "-vf", f"setpts=PTS-STARTPTS,fps={fps}:round=near,{pre}select='eq(n,0)',loop=loop={n - 1}:size=1:start=0,"
                        f"setpts=N/({fps})/TB,{scale}format=yuv420p",
                 *venc, "-g", str(int(round(fpsf * 2))), "-r", fps, "-frames:v", str(n), str(out),
             ])
@@ -277,7 +288,7 @@ def render_one(src: Path, wav: Path, dst: Path, edl: dict, info: dict, encoder: 
             run([
                 "ffmpeg", "-y", "-v", "error", *dec,
                 "-ss", f"{max(seek + (cs - 0.3) / fpsf, 0):.4f}", "-t", f"{(L + 3) / fpsf:.4f}", "-i", str(src), "-an",
-                "-vf", f"setpts=PTS-STARTPTS,fps={fps}:round=near,select='between(n,0,{L - 1})',"
+                "-vf", f"setpts=PTS-STARTPTS,fps={fps}:round=near,{pre}select='between(n,0,{L - 1})',"
                        f"setpts=N/({fps}*{sg['rate']})/TB,fps={fps}:round=near,tpad=stop_mode=clone:stop=3,"
                        f"{scale}format=yuv420p",
                 *venc, "-g", str(int(round(fpsf * 2))), "-r", fps, "-frames:v", str(n), str(out),
@@ -289,8 +300,9 @@ def render_one(src: Path, wav: Path, dst: Path, edl: dict, info: dict, encoder: 
         t = seek + (cs - 0.3) / fpsf
         run([
             "ffmpeg", "-y", "-v", "error", *dec,
-            "-ss", f"{max(t, 0):.4f}", "-i", str(src), "-an",
-            "-vf", f"setpts=PTS-STARTPTS,fps={fps}:round=near,select='{terms}',setpts=N/({fps})/TB,{scale}format=yuv420p",
+            "-ss", f"{max(t, 0):.4f}", "-t", f"{(g[-1]['src_end'] - cs) / fpsf + 2.5:.4f}",
+            "-i", str(src), "-an",
+            "-vf", f"setpts=PTS-STARTPTS,fps={fps}:round=near,{pre}select='{terms}',setpts=N/({fps})/TB,{scale}format=yuv420p",
             *venc, "-g", str(int(round(fpsf * 2))), "-r", fps, "-frames:v", str(n_frames), str(out),
         ])
         return out
@@ -333,6 +345,11 @@ def render(project: Project, encoder: str = "auto", only: str | None = None, tal
     for name, src, dst in jobs:
         if only and name != only:
             continue
+        if name == "screen" and same_camera and jobs[0][2].exists():
+            # No screen recording: the camera stands in for it, and its cut is already made.
+            _link(jobs[0][2], dst)
+            print("[render] screen: no screen recording, reusing the talking cut", flush=True)
+            continue
         info, seek = probe[name], probe.get("seek", {}).get(name, 0.0)
         if info.get("vfr") or seek < 0:
             print(f"[render] {name}: building constant-frame-rate working copy (cached)…", flush=True)
@@ -356,16 +373,35 @@ def render(project: Project, encoder: str = "auto", only: str | None = None, tal
     print(f"[render] done in {time.time() - t0:.0f}s", flush=True)
 
 
+def _link(src: Path, dst: Path) -> None:
+    """`dst` becomes the same file as `src` (a hard link, or a copy across file systems)."""
+    ensure_writable(dst)
+    dst.unlink(missing_ok=True)
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
 def make_proxy(project: Project, name: str) -> Path:
     """Build aspect-preserving 720p proxy in `out/proxy/` for fast Remotion drafts."""
     src = project.out / f"{name}_cut.mp4"
     dst = project.out / "proxy" / f"{name}_cut.mp4"
     ensure_writable(dst)
     dst.parent.mkdir(exist_ok=True)
+    talking = project.out / "talking_cut.mp4"
+    if name == "screen" and talking.exists() and src.exists() and os.path.samefile(src, talking) \
+            and (project.out / "proxy" / "talking_cut.mp4").exists():
+        _link(project.out / "proxy" / "talking_cut.mp4", dst)
+        print("[render] screen: same as the talking cut, reusing its proxy", flush=True)
+        return dst
     t0 = time.time()
-    audio_args = ["-c:a", "copy"] if name == "talking" else ["-an"]
+    audio_args = ["-c:a", "aac", "-b:a", "128k"] if name == "talking" else ["-an"]
     fit = "scale=w='if(gt(a,16/9),-2,1280)':h='if(gt(a,16/9),720,-2)'"
     run(["ffmpeg", "-v", "error", "-y", *hw.decode_args(), "-i", str(src), "-vf", fit,
-         *hw.encoder_args(PROXY_BITRATE[name], quality="proxy"), "-g", "25", *audio_args, str(dst)])
+         *hw.encoder_args(PROXY_BITRATE[name], quality="proxy"),
+         # x264 encodes by quality; cap it to the same bitrate. Keyframe every ~1 s for seeking; index at the start.
+         *(["-maxrate", PROXY_BITRATE[name], "-bufsize", PROXY_BITRATE[name]] if hw.profile()["video"]["encoder"] == "x264" else []),
+         "-g", "30", "-movflags", "+faststart", *audio_args, str(dst)])
     print(f"[render] {name}: 720p draft proxy in {time.time() - t0:.0f}s", flush=True)
     return dst

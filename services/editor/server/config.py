@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,8 +40,15 @@ def load() -> Settings:
         media_roots=media,
         export_roots=export,
         python=os.environ.get("VCUT_PYTHON", sys.executable),
-        remotion_gl=os.environ.get("REMOTION_GL", "swangle"),
+        remotion_gl=_gl(os.environ.get("REMOTION_GL", "auto")),
     )
+
+
+def _gl(value: str) -> str:
+    """Chrome's GL backend for Remotion. `auto`: the GPU (`angle-egl`) when an Nvidia GPU is visible, else `swangle`."""
+    if value and value != "auto":
+        return value
+    return "angle-egl" if Path("/dev/nvidiactl").exists() or shutil.which("nvidia-smi") else "swangle"
 
 
 settings = load()

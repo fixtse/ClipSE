@@ -202,6 +202,22 @@ def encoder_args(bitrate: str | int, w: int = 0, h: int = 0, hevc: bool = False,
     return ["-c:v", H264[enc], *EXTRA.get(enc, []), "-b:v", str(bitrate), "-profile:v", "high"]
 
 
+_vulkan: bool | None = None
+
+
+def filter_device_args() -> list[str]:
+    """ffmpeg arguments giving filters a Vulkan GPU (libplacebo HDR tone mapping), or [] when it does not work here.
+    `VCUT_GPU_FILTERS=0` turns it off."""
+    global _vulkan
+    if _vulkan is None:
+        args = ["-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk"]
+        _vulkan = os.environ.get("VCUT_GPU_FILTERS") != "0" and _ffmpeg([
+            *args, "-f", "lavfi", "-i", "testsrc2=size=320x240", "-frames:v", "2",
+            "-vf", "format=yuv420p10le,hwupload,libplacebo=format=yuv420p,hwdownload,format=yuv420p", "-f", "null", "-",
+        ]).returncode == 0
+    return ["-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk"] if _vulkan else []
+
+
 def decode_args() -> list[str]:
     acc = profile()["video"].get("hwaccel")
     return ["-hwaccel", acc] if acc else []

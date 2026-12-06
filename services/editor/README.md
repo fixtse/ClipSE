@@ -25,7 +25,7 @@ after the stage ran), the running job and outputs. `GET /edits/{id}/files/...` s
 | `CLIPSE_EDITOR_TOKEN` | empty | Bearer token clients must send |
 | `CLIPSE_EDITOR_MEDIA_ROOTS` | `/media` | Colon-separated folders recordings may come from |
 | `CLIPSE_EDITOR_EXPORT_ROOTS` | media roots | Folders exports may be written to |
-| `REMOTION_GL` | `swangle` | Chrome GL backend (`angle-egl` uses the GPU) |
+| `REMOTION_GL` | `auto` | Chrome GL backend: `auto` uses the GPU (`angle-egl`) when an Nvidia GPU is visible, else `swangle` |
 
 Models are cached in `/models` (`HF_HOME=/models/whisper`, shared with the `ai` service).
 

@@ -20,7 +20,7 @@ import { staticFile } from "remotion";
 import { calculateFinalMetadata, Final, FinalProps } from "../Final";
 import type { CutWord } from "../lib/edl";
 
-type Config = { project: string; proxy?: boolean };
+type Config = { project: string; proxy?: boolean; version?: number };
 const config = (window as unknown as { __EDITOR_PREVIEW__: Config })
   .__EDITOR_PREVIEW__;
 
@@ -101,7 +101,75 @@ const presentBrolls = async (props: FinalProps) => {
   };
 };
 
-const load = async (): Promise<Loaded> => {
+const CACHE = "editor-preview-media";
+
+/**
+ * The preview's copy of a proxy video, downloaded once per build and kept in the browser (Cache API), so playing and
+ * seeking never wait on the network. Older builds of the same edit are dropped. Falls back to an in-memory download
+ * where the Cache API is unavailable (plain http), and to streaming if even that fails.
+ */
+const localCopy = async (rel: string, onProgress: (got: number, total: number) => void): Promise<string> => {
+  const url = `${staticFile(`${config.project}/${rel}`)}?v=${config.version ?? 0}`;
+  let cache: Cache | null = null;
+  try {
+    cache = await caches.open(CACHE);
+    const hit = await cache.match(url);
+    if (hit) return URL.createObjectURL(await hit.blob());
+  } catch {
+    cache = null;
+  }
+  try {
+    const res = await fetch(url);
+    if (!res.ok || !res.body) throw new Error(String(res.status));
+    const total = Number(res.headers.get("content-length")) || 0;
+    const reader = res.body.getReader();
+    const parts: Uint8Array[] = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      got += value.length;
+      onProgress(got, total);
+    }
+    const blob = new Blob(parts as BlobPart[], { type: "video/mp4" });
+    if (cache) {
+      const base = url.split("?")[0];
+      for (const key of await cache.keys()) if (key.url.split("?")[0].endsWith(base) && key.url !== new URL(url, location.href).href) await cache.delete(key);
+      await cache.put(url, new Response(blob, { headers: { "content-type": "video/mp4" } })).catch(() => undefined);
+    }
+    return URL.createObjectURL(blob);
+  } catch {
+    return url;
+  }
+};
+
+/** Local copies of the proxies the edit plays: the screen one only when some part of the video shows the screen. */
+const localMedia = async (props: FinalProps, onProgress: (pct: number, label: string) => void) => {
+  if (config.proxy === false) return undefined;
+  const layout = props.layout;
+  const end = props.edl?.out_s ?? Infinity;
+  const talkingOnly = !!layout && !layout.phoneRec && !layout.window && (layout.full ?? []).some((r) => r.from <= 0.05 && r.to >= end - 0.05);
+  const names = talkingOnly ? ["talking"] : ["talking", "screen"];
+  const sizes: Record<string, [number, number]> = {};
+  const report = () => {
+    const [got, total] = Object.values(sizes).reduce(([g, t], [a, b]) => [g + a, t + b], [0, 0]);
+    onProgress(total ? Math.min(99, Math.round((got / total) * 100)) : 0, `${Math.round(got / 1e6)} of ${total ? Math.round(total / 1e6) : "?"} MB`);
+  };
+  const urls = await Promise.all(
+    names.map(async (name) => {
+      const head = await fetch(`${staticFile(`${config.project}/out/proxy/${name}_cut.mp4`)}?v=${config.version ?? 0}`, { method: "HEAD" }).catch(() => null);
+      if (!head?.ok) return [name, undefined] as const;
+      sizes[name] = [0, Number(head.headers.get("content-length")) || 0];
+      return [name, await localCopy(`out/proxy/${name}_cut.mp4`, (got, total) => { sizes[name] = [got, total]; report(); })] as const;
+    }),
+  );
+  return Object.fromEntries(urls.filter(([, u]) => u)) as { talking?: string; screen?: string };
+};
+
+let media: Promise<{ talking?: string; screen?: string } | undefined> | null = null;
+
+const load = async (onProgress: (pct: number, label: string) => void): Promise<Loaded> => {
   const input = {
     project: config.project,
     motionFile: "motion.json",
@@ -115,8 +183,10 @@ const load = async (): Promise<Loaded> => {
     isRendering: false,
   } as never);
   const props = await presentBrolls(meta.props as FinalProps);
+  // Downloaded once per page; a plan or layout reload keeps the same videos.
+  media ??= localMedia(props, onProgress);
   return {
-    props,
+    props: { ...props, media: await media },
     fps: meta.fps as number,
     durationInFrames: meta.durationInFrames as number,
   };
@@ -206,11 +276,12 @@ const App: React.FC = () => {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
   const resume = useRef<{ frame: number; playing: boolean } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const next = await load();
+      const next = await load((pct, label) => setProgress({ pct, label }));
       setLoaded(next);
       setError(null);
       setVersion((v) => v + 1);
@@ -302,7 +373,22 @@ const App: React.FC = () => {
 
   if (error && !loaded)
     return <div className="msg">Could not load the preview: {error}</div>;
-  if (!loaded) return <div className="msg">Loading the preview…</div>;
+  if (!loaded)
+    return (
+      <div className="msg">
+        {progress ? (
+          <div style={{ width: "min(360px, 80vw)" }}>
+            <div>Downloading the preview video… {progress.pct}%</div>
+            <div style={{ height: 6, margin: "10px 0 6px", background: "#27272a", borderRadius: 3, overflow: "hidden" }}>
+              <div style={{ width: `${progress.pct}%`, height: "100%", background: "#a1a1aa", transition: "width .2s" }} />
+            </div>
+            <div style={{ fontSize: 12, opacity: 0.7 }}>{progress.label} · kept in this browser until the next build</div>
+          </div>
+        ) : (
+          "Loading the preview…"
+        )}
+      </div>
+    );
   return (
     <Player
       key={version}
