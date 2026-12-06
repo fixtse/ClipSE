@@ -28,10 +28,10 @@ LIMITS: dict[str, tuple[float, float]] = {
     "gamma": (0.6, 1.6), "warmth": (-1.0, 1.0), "punch": (0.0, 1.0), "coolShadows": (0.0, 1.0),
 }
 # Ready-made looks for the UI. "cinematic" matches a moody desk-setup reference: S-curve (deeper shadows, richer mids,
-# softer highlights), slightly cool shadows and a touch less saturation so skin stays natural.
+# softer highlights), slightly cool shadows, a touch brighter and more saturated.
 PRESETS: dict[str, dict[str, float | str]] = {
     "natural": dict(DEFAULTS),
-    "cinematic": {**DEFAULTS, "punch": 1.0, "coolShadows": 1.0},
+    "cinematic": {**DEFAULTS, "punch": 1.0, "coolShadows": 1.0, "brightness": 0.02, "saturation": 1.25},
 }
 # HLG phone footage is mastered vivid; at saturation 1.0 the converted image reads as over-saturated on SDR screens.
 HDR_SATURATION = 0.85
