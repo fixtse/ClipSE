@@ -301,6 +301,10 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
   const win = layout.window;
 
   const muteVideo = silent || Boolean(resolveLayer);
+  // Talking head for the whole video (no screen recording): one video carries picture and sound. Mounting the hidden
+  // screen and face-card videos as well triples the decoding, which can lock up the browser preview.
+  const talkingOnly =
+    !layout.phoneRec && !win && layout.full.some((r) => r.from <= 0.05 && r.to >= edl.out_s - 0.05);
   const cardBox = (opacity = 1) => (
     <div style={{ position: "absolute", left: card.x * width, top: card.y * height, width: bw, height: bh, opacity }}>
       {layout.cardEdge ? (
@@ -361,7 +365,7 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
         <AbsoluteFill style={{ overflow: "hidden" }}>
           <OffthreadVideo
             src={talking}
-            muted
+            muted={!talkingOnly || muteVideo}
             style={{
               width: "100%",
               height: "100%",
@@ -476,6 +480,15 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
           </div>
           {cardBox()}
         </AbsoluteFill>
+        {sharedOverlays}
+        {!resolveLayer && full && cardScene ? cardBox(cardScene) : null}
+      </AbsoluteFill>
+    );
+  }
+
+  if (talkingOnly) {
+    return (
+      <AbsoluteFill style={{ background: "#000" }}>
         {sharedOverlays}
         {!resolveLayer && full && cardScene ? cardBox(cardScene) : null}
       </AbsoluteFill>
