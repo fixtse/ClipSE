@@ -14,7 +14,7 @@ import re
 import numpy as np
 
 from .analyze import load_decisions, punct_class
-from .audio import Envelope
+from .audio import ENV_HOP, Envelope
 from .common import Project, fmt_time, load_editor_config, load_json, save_json
 from .transcribe import load_words
 
@@ -146,6 +146,42 @@ def _apply_speeds(segments: list[list[int]], speeds: list[dict], words: list[dic
     return out
 
 
+SOFT_TAIL_MAX = 0.35    # how far past the detected pause start a word's soft ending may run
+SOFT_ONSET_MAX = 0.15   # how far before the detected pause end the next word's soft start may begin
+SOFT_BRIDGE = 0.05      # quiet dips shorter than this inside the soft edge do not end it
+
+
+def _sound_end(env: Envelope, t0: float, limit: float) -> float:
+    """Where audible sound that continues from `t0` actually stops (before `limit`): the transcript and the speech
+    threshold both miss quiet word endings, which a shortened pause then cuts off."""
+    soft = env.thr  # the recording's own speech threshold: above room noise, below soft consonants
+    a, b = env.i(t0), env.i(min(limit, t0 + SOFT_TAIL_MAX))
+    last, quiet = a, 0
+    for k in range(a, b):
+        if env.db[k] > soft:
+            last, quiet = k, 0
+        else:
+            quiet += 1
+            if quiet * ENV_HOP > SOFT_BRIDGE:
+                break
+    return env.t(last) if last > a else t0
+
+
+def _sound_start(env: Envelope, t1: float, limit: float) -> float:
+    """Where audible sound leading into `t1` actually starts (after `limit`): soft onsets ("s", "h", "f")."""
+    soft = env.thr  # the recording's own speech threshold: above room noise, below soft consonants
+    a, b = env.i(max(limit, t1 - SOFT_ONSET_MAX)), env.i(t1)
+    first, quiet = b, 0
+    for k in range(b - 1, a - 1, -1):
+        if env.db[k] > soft:
+            first, quiet = k, 0
+        else:
+            quiet += 1
+            if quiet * ENV_HOP > SOFT_BRIDGE:
+                break
+    return env.t(first) if first < b else t1
+
+
 def build_edl(project: Project) -> dict:
     probe = load_json(project.work / "probe.json")
     words = load_words(project)
@@ -232,6 +268,13 @@ def build_edl(project: Project) -> dict:
         else:
             prv = words[b - 1]["end"]
             on_b, avail_b = env.quietest(min(words[b]["start"], prv) - 0.04, max(words[b]["start"], prv) + 0.05), 0.0
+        # Shortened pause: where the word's sound really stops and the next one's starts (the transcript and the speech
+        # threshold miss quiet endings like the "v" of "five"). The kept pause still counts from the usual edges, so the
+        # rhythm is unchanged; the cut only moves when it would clip that sound. On by default (`sound_edges: 0` = off).
+        end_a = start_b = None
+        if st.get("sound_edges", True) and pa and adjacent:
+            end_a = _sound_end(env, off_a, on_b - 0.05)
+            start_b = _sound_start(env, on_b, end_a + 0.05)
 
         if adjacent:
             if not pa:
@@ -269,6 +312,11 @@ def build_edl(project: Project) -> dict:
         if x + y < target and avail_a > x:
             x = min(avail_a, target - y)
         a_end, a_start = off_a + x, on_b - y
+        if end_a is not None and start_b is not None:
+            a_end = max(a_end, end_a + TAIL_MIN)
+            a_start = min(a_start, start_b - PRE_MIN)
+            if a_start <= a_end:
+                continue  # nothing silent left to remove between the two sounds
         ef, sf = to_frame(a_end), to_frame(a_start)
         if not tight_a:
             while ft(ef) < off_a + HARD_TAIL:

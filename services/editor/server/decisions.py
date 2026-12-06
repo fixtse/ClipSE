@@ -10,7 +10,7 @@ from .catalog import PAUSE_KINDS
 from .workspace import EditError, Workspace, atomic_write
 
 END = re.compile(r'[.?!]["”]?$')
-SETTING_KEYS = {"pause_edge_db", "comma_gap_to", "flow_gap_to", "topic_gap_to", "sentence_gap_to", "mid_gap_to",
+SETTING_KEYS = {"pause_edge_db", "sound_edges", "comma_gap_to", "flow_gap_to", "topic_gap_to", "sentence_gap_to", "mid_gap_to",
                 "head_at", "tail_at"}
 
 

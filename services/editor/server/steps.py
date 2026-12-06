@@ -26,7 +26,7 @@ AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".aif", ".aiff", ".flac", ".ogg")
 _CHUNK = re.compile(r"\[render\] (\w+): chunk (\d+)/(\d+)")
 
 
-PAUSE_KEYS = ("sentence_gap_to", "comma_gap_to", "flow_gap_to", "topic_gap_to", "mid_gap_to")
+PAUSE_KEYS = ("sentence_gap_to", "comma_gap_to", "flow_gap_to", "topic_gap_to", "mid_gap_to", "sound_edges")
 
 
 def _apply_pause_style(ctx: Context) -> None:
