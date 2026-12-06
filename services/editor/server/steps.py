@@ -129,9 +129,9 @@ def build(ctx: Context) -> dict[str, Any]:
     o = ctx.job.options
     (ctx.ws.out / "qa_verdicts.json").unlink(missing_ok=True)  # verdicts belong to the previous cut's QA spots
     _apply_pause_style(ctx)
-    # What this build cuts, so the live editor can show which of its later changes are not built yet.
+    # What this build cuts, recorded once it succeeds, so the live editor can show which changes are not built yet.
     _v = dec_view(ctx.ws)
-    atomic_write(ctx.ws.work / "built_keeps.json", json.dumps({"keeps": _v["keeps"], "gapKinds": _v["gapKinds"]}))
+    built_keeps = json.dumps({"keeps": _v["keeps"], "gapKinds": _v["gapKinds"]})
     ctx.progress(0.03, "Building the edit list")
     ctx.run(vcut(ctx, "edl", ctx.ws.id), "Edit list")
     ctx.progress(0.1, "Cutting camera and screen")
@@ -161,6 +161,7 @@ def build(ctx: Context) -> dict[str, Any]:
         # instead of leaving the visuals stage stale after every rebuild.
         ctx.progress(0.95, "Laying out the camera for the new cut")
         extra["visuals"] = visuals(ctx)
+    atomic_write(ctx.ws.work / "built_keeps.json", built_keeps)
     plan = ctx.ws.json("plan.json")
     if isinstance(plan, dict) and plan:
         # Graphics, chapters and b-roll are anchored on spoken (source) words, so the saved plan follows the new cut:
