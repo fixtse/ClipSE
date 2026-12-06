@@ -138,10 +138,11 @@ export const reframe = (frame: number, fps: number, items: MotionItem[]) => {
     const p = presence(frame, fps, ch.from, ch.to);
     if (p <= 0) continue;
     const dir = ch.side === "left" ? 1 : ch.side === "right" ? -1 : 0;
-    // A side graphic covers the far ~38% of the frame: move the face 10% toward the other edge. Zoom 1.2 is the
-    // least that still fills the frame after that shift; more crops the head and chin.
-    dx += dir * 0.1 * p;
-    sc += (dir === 0 ? 0.06 : 0.2) * p;
+    // A side graphic covers the far ~38% of the frame: move the face 16% toward the other edge so the text has
+    // room. Zoom 1.32 is the least that still fills the frame after that shift (shift <= (zoom-1)/2); the zoom is
+    // anchored low (see Main.tsx) so it grows upward and keeps the chin.
+    dx += dir * 0.16 * p;
+    sc += (dir === 0 ? 0.06 : 0.32) * p;
   }
   return { dx, scale: 1 + sc };
 };
