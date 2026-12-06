@@ -373,7 +373,9 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
               height: "100%",
               objectFit: "cover",
               transform: `translateX(${rf.dx * width}px) scale(${Math.max(zoom, rf.scale) * (1 + 0.06 * sp)})`,
-              transformOrigin: `${card.faceX * 100}% 6%`,
+              // Zoom (punch-ins, side graphics) grows from near the chin: a framed talking head runs from ~18% (hair) to
+              // ~95% (chin) of the height, and scaling about 80% keeps both in frame up to 1.2x.
+              transformOrigin: `${card.faceX * 100}% 80%`,
               filter: sp > 0.001 ? `blur(${34 * sp}px) brightness(${1 - 0.62 * sp}) saturate(${1 - 0.45 * sp})` : undefined,
             }}
           />
