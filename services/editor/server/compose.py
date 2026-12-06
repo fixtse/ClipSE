@@ -311,6 +311,8 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
             return None
         fields["counters"] = counters
     if kind == "question":
+        # Shown on the right half while the camera slides the face left (like the side cards), never over the face.
+        fields["side"] = "right"
         fields["text"] = str(fields.get("text", "")).strip()[:120]
         if not fields["text"]:
             warnings.append(f"{item.get('id')}: question without text, skipped")

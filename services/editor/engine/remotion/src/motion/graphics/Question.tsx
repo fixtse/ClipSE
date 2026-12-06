@@ -17,7 +17,7 @@ const ANSWER_COLORS = [TONES.positive, TONES.concern, TONES.neutral];
 /**
  * A question to the viewers as a pinned comment (`"type": "question"`): the channel's logo and name, a pinned label
  * (`pinned`, e.g. "Pinned by"), the question `text` and optional `answers` chips (e.g. ["Yes", "No"]).
- * Pops in over the lower part of the frame; the text types in.
+ * Slides in on its `side` (compose sets "right") while the face moves to the other half; the text types in.
  */
 export const Question: React.FC<{ item: MotionItem }> = ({ item }) => {
   const { frame, fps, t } = useMotionTime();
@@ -42,16 +42,24 @@ export const Question: React.FC<{ item: MotionItem }> = ({ item }) => {
       CLAMP,
     ),
   );
-  const fit = fitLine(text, 52, 1060);
+  // With a `side` the camera slides the face to the other half (MotionLayer's reframe) and the card slides in on
+  // this half, vertically centred; without one it sits over the lower part of the frame.
+  const side = item.side === "left" || item.side === "right" ? item.side : null;
+  const fit = fitLine(text, 52, side ? 600 : 1060);
+  const enter = side === "right" ? (1 - p) * 220 : side === "left" ? (p - 1) * 220 : 0;
   return (
     <div
       style={{
         position: "absolute",
-        left: "50%",
-        bottom: 96,
-        width: 1240,
-        transform: `translateX(-50%) translateY(${(1 - p) * 60}px) scale(${0.9 + 0.1 * p})`,
-        transformOrigin: "50% 100%",
+        ...(side
+          ? { [side]: 90, top: "50%", width: 780, transform: `translate(${enter}px, -50%)`, transformOrigin: "50% 50%" }
+          : {
+              left: "50%",
+              bottom: 96,
+              width: 1240,
+              transform: `translateX(-50%) translateY(${(1 - p) * 60}px) scale(${0.9 + 0.1 * p})`,
+              transformOrigin: "50% 100%",
+            }),
         opacity: Math.min(1, p * 1.5) * (1 - out),
         fontFamily: theme.font,
       }}
