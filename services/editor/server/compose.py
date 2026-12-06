@@ -113,17 +113,30 @@ class Anchors:
                 raise PlanError(str(e)) from None
         raise PlanError(f"invalid anchor {ref!r}")
 
-    def entry(self, ref: Any, text: str) -> int:
+    def entry(self, ref: Any, text: str, after: int | None = None) -> int:
         """Anchor of a list line / step: when its word was cut (the plan was made on an earlier cut), the kept word
-        nearest to it that says the line's first word ("ONX2432G028"), so the line still appears as it is spoken."""
-        if isinstance(ref, dict) and "w" in ref and int(ref["w"]) not in self.p.words:
+        nearest to it that says the line's first word ("ONX2432G028"), so the line still appears as it is spoken; the
+        same when the anchor word is not the line's first word.
+        Rows stay in reading order: with `after` (the row above's anchor), only words after it are taken."""
+        later = lambda s: after is None or self.pos[s] > self.pos[after]
+        # Re-found also when the plan pointed at a different word than the line starts with (the planner anchored
+        # "Working power slider" on "exits"): the line appears when its first word is said.
+        if isinstance(ref, dict) and "w" in ref and (
+            int(ref["w"]) not in self.p.words
+            or _norm_word(self.p.words[int(ref["w"])]["w"]) != (_norm_word(text.split()[0]) if text.split() else "")
+        ):
             want = _norm_word(text.split()[0]) if text.split() else ""
             if len(want) >= 3:
                 idx = int(ref["w"])
-                near = [s for s in self.p.order if abs(s - idx) <= 60 and _norm_word(self.p.words[s]["w"]) == want]
+                near = [s for s in self.p.order if abs(s - idx) <= 60 and later(s) and _norm_word(self.p.words[s]["w"]) == want]
                 if near:
                     return min(near, key=lambda s: abs(s - idx))
-        return self.word(ref)
+        w = self.word(ref)
+        if not later(w):
+            # Still before the row above: the next kept word after it.
+            i = self.pos[after] + 1
+            w = self.p.order[i] if i < len(self.p.order) else after
+        return w
 
     def ordered(self, a: int, b: int) -> tuple[int, int]:
         return (a, b) if self.pos[a] <= self.pos[b] else (b, a)
@@ -164,6 +177,7 @@ def _sfx(anchors: Anchors, item: dict, library: dict, warnings: list[str]) -> li
 def _anchored_entries(anchors: Anchors, raw: Any, limit: int, length: int, item: dict, warnings: list[str]) -> list[dict]:
     """`[{text, at?}]` (or plain strings) with each `at` resolved to a word time."""
     out = []
+    prev: int | None = None
     for entry in (raw if isinstance(raw, list) else [])[:limit]:
         if isinstance(entry, str):
             entry = {"text": entry}
@@ -172,7 +186,8 @@ def _anchored_entries(anchors: Anchors, raw: Any, limit: int, length: int, item:
         row = {"text": str(entry["text"]).strip()[:length]}
         if entry.get("at") is not None:
             try:
-                row["at"] = anchors.p.W(anchors.entry(entry["at"], row["text"]))
+                prev = anchors.entry(entry["at"], row["text"], prev)
+                row["at"] = anchors.p.W(prev)
             except PlanError as e:
                 warnings.append(f"{item.get('id')}: item anchor: {e}")
         out.append(row)
@@ -234,13 +249,15 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
         fields["side"] = fields.get("side") if fields.get("side") in ("left", "right") else "left"
     if kind == "callout":
         lines = []
+        prev: int | None = None
         for line in (fields.get("lines") or [])[:4]:
             if not isinstance(line, dict) or not str(line.get("text", "")).strip():
                 continue
             entry = {"text": str(line["text"])[:60], **({"accent": True} if line.get("accent") else {})}
             if line.get("at") is not None:
                 try:
-                    entry["at"] = p.W(anchors.entry(line["at"], entry["text"]))
+                    prev = anchors.entry(line["at"], entry["text"], prev)
+                    entry["at"] = p.W(prev)
                 except PlanError as e:
                     warnings.append(f"{item.get('id')}: line anchor: {e}")
             lines.append(entry)
@@ -250,13 +267,15 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
         fields["lines"] = lines
     if kind == "scene-steps":
         steps = []
+        prev: int | None = None
         for step in (fields.get("steps") or [])[:6]:
             if not isinstance(step, dict) or not str(step.get("text", "")).strip():
                 continue
             entry = {"text": str(step["text"])[:80]}
             if step.get("at") is not None:
                 try:
-                    entry["at"] = p.W(anchors.entry(step["at"], entry["text"]))
+                    prev = anchors.entry(step["at"], entry["text"], prev)
+                    entry["at"] = p.W(prev)
                 except PlanError as e:
                     warnings.append(f"{item.get('id')}: step anchor: {e}")
             steps.append(entry)
