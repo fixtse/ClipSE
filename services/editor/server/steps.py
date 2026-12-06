@@ -12,6 +12,7 @@ from typing import Any
 
 from . import color as camera_color
 from . import compose as composer
+from .decisions import view as dec_view
 from .jobs import Cancelled, Context, StepFailed
 from .resolve_export import LAYERS, write_timeline
 from .timeline import Timeline, youtube_chapter_problems
@@ -128,6 +129,9 @@ def build(ctx: Context) -> dict[str, Any]:
     o = ctx.job.options
     (ctx.ws.out / "qa_verdicts.json").unlink(missing_ok=True)  # verdicts belong to the previous cut's QA spots
     _apply_pause_style(ctx)
+    # What this build cuts, so the live editor can show which of its later changes are not built yet.
+    _v = dec_view(ctx.ws)
+    atomic_write(ctx.ws.work / "built_keeps.json", json.dumps({"keeps": _v["keeps"], "gapKinds": _v["gapKinds"]}))
     ctx.progress(0.03, "Building the edit list")
     ctx.run(vcut(ctx, "edl", ctx.ws.id), "Edit list")
     ctx.progress(0.1, "Cutting camera and screen")

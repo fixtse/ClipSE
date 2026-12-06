@@ -153,6 +153,15 @@ def pause_candidates(ws: Workspace) -> list[dict]:
     return out
 
 
+def restore_gap_kinds(ws: Workspace, gk: dict) -> None:
+    """Set the pause labels back to an earlier state (live-editor undo/redo)."""
+    _, kept, d = _kept(ws)
+    kept_set = set(kept)
+    d["gap_kinds"] = {str(k): v for k, v in (gk or {}).items() if int(k) in kept_set and v in PAUSE_KINDS}
+    _save(ws, d)
+    atomic_write(ws.dir / "pauses.txt", "".join(f"{k} {v}\n" for k, v in sorted(d["gap_kinds"].items(), key=lambda x: int(x[0]))))
+
+
 def apply_pauses(ws: Workspace, body: dict) -> dict:
     _, kept, d = _kept(ws)
     kept_set = set(kept)

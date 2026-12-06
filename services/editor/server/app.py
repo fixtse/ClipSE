@@ -335,7 +335,7 @@ def put_keeps(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
 # (`work/cut_history.json`), so an undo restores exactly the previous cut, across reloads too.
 def _keep_snapshot(w: Workspace) -> dict[str, Any]:
     v = dec.view(w)
-    return {"keeps": v["keeps"], "speeds": v["speeds"], "moves": v["moves"]}
+    return {"keeps": v["keeps"], "speeds": v["speeds"], "moves": v["moves"], "gapKinds": v["gapKinds"]}
 
 
 def _cut_history(w: Workspace) -> dict[str, list]:
@@ -343,16 +343,35 @@ def _cut_history(w: Workspace) -> dict[str, list]:
     return {"undo": list(h.get("undo") or []), "redo": list(h.get("redo") or [])}
 
 
-def _save_cut_history(w: Workspace, h: dict[str, list]) -> dict[str, int]:
-    h = {"undo": h["undo"][-30:], "redo": h["redo"][-30:]}
+def _cut_state(w: Workspace, h: dict[str, list] | None = None) -> dict[str, Any]:
+    """Undo/redo depth, plus what changed since the last build: words now cut and pause labels (`pending`)."""
+    h = h or _cut_history(w)
+    now = _keep_snapshot(w)
+    built = w.json("work/built_keeps.json", {}) or {}
+    kept = {i for k in now["keeps"] for i in range(k["from"], k["to"] + 1)}
+    was = {i for k in built.get("keeps") or [] for i in range(k["from"], k["to"] + 1)}
+    removed = sorted(was - kept) if built else []
+    pending = bool(built) and (built.get("keeps") != now["keeps"] or (built.get("gapKinds") or {}) != (now["gapKinds"] or {}))
+    bg = built.get("gapKinds") or {}
+    changed = {k: v for k, v in (now["gapKinds"] or {}).items() if bg.get(k) != v} if built else {}
+    return {"undo": len(h["undo"]), "redo": len(h["redo"]), "removed": removed, "gapKinds": now["gapKinds"],
+            "changedGaps": changed, "pending": pending}
+
+
+def _record(edit_id: str, fn) -> dict[str, Any]:
+    """Apply a live-editor change to the keep list, remembering the state it replaced for undo."""
+    w = ws(edit_id)
+    before = _keep_snapshot(w)
+    result = _decide(edit_id, fn)
+    h = _cut_history(w)
+    h = {"undo": [*h["undo"], before][-30:], "redo": []}
     atomic_write(w.work / "cut_history.json", json.dumps(h))
-    return {"undo": len(h["undo"]), "redo": len(h["redo"])}
+    return {**result, "state": _cut_state(w, h)}
 
 
 @app.get("/edits/{edit_id}/cut-history", dependencies=[Depends(authorized)])
-def get_cut_history(edit_id: str) -> dict[str, int]:
-    h = _cut_history(ws(edit_id))
-    return {"undo": len(h["undo"]), "redo": len(h["redo"])}
+def get_cut_history(edit_id: str) -> dict[str, Any]:
+    return _cut_state(ws(edit_id))
 
 
 @app.put("/edits/{edit_id}/remove-words", dependencies=[Depends(authorized)])
@@ -361,16 +380,22 @@ def put_remove_words(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
     drop = {int(i) for i in body.get("words") or []}
     if not drop:
         raise EditError("Pick the words to remove", 400)
-    w = ws(edit_id)
-    before = _keep_snapshot(w)
-    result = _decide(edit_id, lambda ws_: dec.remove_words(ws_, drop))
-    h = _cut_history(w)
-    return {**result, "history": _save_cut_history(w, {"undo": [*h["undo"], before], "redo": []})}
+    return _record(edit_id, lambda w: dec.remove_words(w, drop))
+
+
+@app.put("/edits/{edit_id}/live-pause", dependencies=[Depends(authorized)])
+def put_live_pause(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Set how long the silence after a word is (`kind`: comma 0.15 s, flow 0.35 s, mid natural, keep as recorded)."""
+    after, kind = int(body.get("after", -1)), str(body.get("kind") or "")
+    result = _record(edit_id, lambda w: dec.apply_pauses(w, {"labels": [{"after": after, "kind": kind}]}))
+    if not result.get("labelled"):
+        raise EditError("That pause is not in the cut", 400)
+    return result
 
 
 @app.post("/edits/{edit_id}/cut-history/{direction}", dependencies=[Depends(authorized)])
 def step_cut_history(edit_id: str, direction: str) -> dict[str, Any]:
-    """Undo or redo the last live-editor cut: restore the keep list it replaced (rebuild to apply)."""
+    """Undo or redo the last live-editor change: restore the keep list and pause labels it replaced."""
     if direction not in ("undo", "redo"):
         raise EditError("Direction must be undo or redo", 400)
     w = ws(edit_id)
@@ -380,9 +405,17 @@ def step_cut_history(edit_id: str, direction: str) -> dict[str, Any]:
         raise EditError(f"Nothing to {direction}", 400)
     target = h[direction].pop()
     current = _keep_snapshot(w)
-    result = _decide(edit_id, lambda ws_: dec.apply_keeps(ws_, target))
+
+    def restore(ws_: Workspace) -> dict[str, Any]:
+        r = dec.apply_keeps(ws_, {k: target[k] for k in ("keeps", "speeds", "moves")})
+        dec.restore_gap_kinds(ws_, target.get("gapKinds") or {})
+        return r
+
+    result = _decide(edit_id, restore)
     h[other].append(current)
-    return {**result, "history": _save_cut_history(w, h)}
+    h = {"undo": h["undo"][-30:], "redo": h["redo"][-30:]}
+    atomic_write(w.work / "cut_history.json", json.dumps(h))
+    return {**result, "state": _cut_state(w, h)}
 
 
 @app.get("/edits/{edit_id}/pauses", dependencies=[Depends(authorized)])
@@ -416,7 +449,7 @@ def get_cut(edit_id: str) -> dict[str, Any]:
         "qaHeard": w.text("out/qa_heard.md", 200_000),
         "qaSpots": _qa_spots(w),
         # Every word of the cut with its source index and time in the cut, to find and fix any spot by hand.
-        "words": [{"i": x["src_i"], "w": x["w"], "t": round(x["start"], 2)} for x in tl.words],
+        "words": [{"i": x["src_i"], "w": x["w"], "t": round(x["start"], 2), "e": round(x["end"], 2)} for x in tl.words],
         # Same as preview-info's `version`: the browser keeps one copy of the proxy per build.
         "proxyVersion": int(p.stat().st_mtime) if (p := w.out / "proxy" / "talking_cut.mp4").exists() else 0,
     }
