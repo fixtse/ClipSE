@@ -101,7 +101,6 @@ const presentBrolls = async (props: FinalProps) => {
   };
 };
 
-const CACHE = "editor-preview-media";
 
 /**
  * The preview's copy of a proxy video, downloaded once per build and kept in the browser (Cache API), so playing and
@@ -156,29 +155,66 @@ const downloadInPieces = async (url: string, onProgress: (got: number, total: nu
   return new Blob(parts, { type: "video/mp4" });
 };
 
+/**
+ * The preview proxies kept in this browser (IndexedDB, which works on plain http too, unlike the Cache API), one
+ * entry per file path holding its build version (`?v=`): a new build replaces the old copy. Shared with the
+ * videoManager QA player (same origin, database and keys).
+ */
+const DB = "editor-preview-media";
+const STORE = "videos";
+const openDb = () =>
+  new Promise<IDBDatabase>((resolve, reject) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+const inStore = <T,>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest) =>
+  openDb().then(
+    (db) =>
+      new Promise<T>((resolve, reject) => {
+        const tx = db.transaction(STORE, mode);
+        const req = run(tx.objectStore(STORE));
+        tx.oncomplete = () => {
+          db.close();
+          resolve(req.result as T);
+        };
+        tx.onerror = tx.onabort = () => {
+          db.close();
+          reject(tx.error ?? new Error("IndexedDB transaction failed"));
+        };
+      }),
+  );
+const keyOf = (url: string) => {
+  const u = new URL(url, location.href);
+  return { path: u.pathname, v: u.searchParams.get("v") ?? "" };
+};
+const keptCopy = async (url: string): Promise<Blob | null> => {
+  const { path, v } = keyOf(url);
+  const row = await inStore<{ v: string; blob: Blob } | undefined>("readonly", (s) => s.get(path));
+  return row && row.v === v ? row.blob : null;
+};
+const keepCopy = (url: string, blob: Blob) => {
+  const { path, v } = keyOf(url);
+  return inStore<unknown>("readwrite", (s) => s.put({ v, blob }, path));
+};
+
 const localCopy = async (rel: string, onProgress: (got: number, total: number) => void): Promise<string> => {
   const url = `${staticFile(`${config.project}/${rel}`)}?v=${config.version ?? 0}`;
-  let cache: Cache | null = null;
   try {
-    cache = await caches.open(CACHE);
-    const hit = await cache.match(url);
-    if (hit) return URL.createObjectURL(await hit.blob());
+    const hit = await keptCopy(url);
+    if (hit) return URL.createObjectURL(hit);
   } catch (e) {
-    cache = null;
-    keepFailed = `Cache API unavailable (${e instanceof Error ? e.message : String(e)})`;
+    keepFailed = `browser storage unavailable (${e instanceof Error ? e.message : String(e)})`;
   }
   try {
     const blob = await downloadInPieces(url, onProgress);
-    if (cache) {
-      const base = url.split("?")[0];
-      for (const key of await cache.keys()) if (key.url.split("?")[0].endsWith(base) && key.url !== new URL(url, location.href).href) await cache.delete(key);
-      // Ask the browser not to evict it under storage pressure, and say so when it can't be kept.
-      await navigator.storage?.persist?.().catch(() => false);
-      await cache.put(url, new Response(blob, { headers: { "content-type": "video/mp4" } })).catch((e: unknown) => {
-        keepFailed = `${e instanceof Error ? e.name : "Error"}: ${e instanceof Error ? e.message : String(e)}`;
-        console.warn("[preview] could not keep the video in this browser", e);
-      });
-    }
+    // Ask the browser not to evict it under storage pressure, and say so when it can't be kept.
+    await navigator.storage?.persist?.().catch(() => false);
+    await keepCopy(url, blob).catch((e: unknown) => {
+      keepFailed = `${e instanceof Error ? e.name : "Error"}: ${e instanceof Error ? e.message : String(e)}`;
+      console.warn("[preview] could not keep the video in this browser", e);
+    });
     return URL.createObjectURL(blob);
   } catch {
     return url;
@@ -317,6 +353,7 @@ const App: React.FC = () => {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const [noteClosed, setNoteClosed] = useState(false);
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
   const resume = useRef<{ frame: number; playing: boolean } | null>(null);
 
@@ -432,10 +469,15 @@ const App: React.FC = () => {
     );
   return (
     <>
-    {keepFailed ? (
-      <div style={{ position: "absolute", zIndex: 10, top: 8, left: 8, right: 8, padding: "6px 10px", borderRadius: 6, background: "rgba(180,83,9,0.92)", color: "#fff", font: "12px system-ui" }}>
-        This browser didn&apos;t keep the preview video, so it downloads again next time ({keepFailed}). A private window
-        or full browser storage causes this.
+    {keepFailed && !noteClosed ? (
+      <div style={{ position: "absolute", zIndex: 10, top: 8, left: 8, right: 8, display: "flex", gap: 8, alignItems: "flex-start", padding: "6px 10px", borderRadius: 6, background: "rgba(180,83,9,0.92)", color: "#fff", font: "12px system-ui" }}>
+        <span style={{ flex: 1 }}>
+          This browser didn&apos;t keep the preview video, so it downloads again next time ({keepFailed}). A private
+          window or full browser storage causes this.
+        </span>
+        <button type="button" aria-label="Dismiss" onClick={() => setNoteClosed(true)} style={{ border: 0, background: "transparent", color: "#fff", font: "bold 14px system-ui", cursor: "pointer", lineHeight: 1 }}>
+          ×
+        </button>
       </div>
     ) : null}
     <Player
