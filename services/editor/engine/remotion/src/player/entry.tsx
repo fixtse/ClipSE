@@ -108,6 +108,40 @@ const CACHE = "editor-preview-media";
  * seeking never wait on the network. Older builds of the same edit are dropped. Falls back to an in-memory download
  * where the Cache API is unavailable (plain http), and to streaming if even that fails.
  */
+const PIECE = 8 * 1024 * 1024;
+
+/**
+ * Fetches a file in 8 MB byte ranges, four at a time: the size comes from the first range's `Content-Range` (proxies
+ * may drop `Content-Length`), and parallel pieces fill a long-distance link far better than one stream.
+ */
+const downloadInPieces = async (url: string, onProgress: (got: number, total: number) => void): Promise<Blob> => {
+  const range = async (from: number) => {
+    const res = await fetch(url, { headers: { Range: `bytes=${from}-${from + PIECE - 1}` } });
+    if (!res.ok) throw new Error(String(res.status));
+    return res;
+  };
+  const first = await range(0);
+  const total = Number(first.headers.get("content-range")?.split("/")[1]);
+  if (first.status !== 206 || !total) return first.blob();
+  const parts: Blob[] = new Array<Blob>(Math.ceil(total / PIECE));
+  let got = 0;
+  const add = (i: number, b: Blob) => {
+    parts[i] = b;
+    got += b.size;
+    onProgress(got, total);
+  };
+  add(0, await first.blob());
+  let next = 1;
+  const worker = async () => {
+    while (next < parts.length) {
+      const i = next++;
+      add(i, await (await range(i * PIECE)).blob());
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return new Blob(parts, { type: "video/mp4" });
+};
+
 const localCopy = async (rel: string, onProgress: (got: number, total: number) => void): Promise<string> => {
   const url = `${staticFile(`${config.project}/${rel}`)}?v=${config.version ?? 0}`;
   let cache: Cache | null = null;
@@ -119,20 +153,7 @@ const localCopy = async (rel: string, onProgress: (got: number, total: number) =
     cache = null;
   }
   try {
-    const res = await fetch(url);
-    if (!res.ok || !res.body) throw new Error(String(res.status));
-    const total = Number(res.headers.get("content-length")) || 0;
-    const reader = res.body.getReader();
-    const parts: Uint8Array[] = [];
-    let got = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parts.push(value);
-      got += value.length;
-      onProgress(got, total);
-    }
-    const blob = new Blob(parts as BlobPart[], { type: "video/mp4" });
+    const blob = await downloadInPieces(url, onProgress);
     if (cache) {
       const base = url.split("?")[0];
       for (const key of await cache.keys()) if (key.url.split("?")[0].endsWith(base) && key.url !== new URL(url, location.href).href) await cache.delete(key);
