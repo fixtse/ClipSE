@@ -25,6 +25,21 @@ AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".aif", ".aiff", ".flac", ".ogg")
 _CHUNK = re.compile(r"\[render\] (\w+): chunk (\d+)/(\d+)")
 
 
+PAUSE_KEYS = ("sentence_gap_to", "comma_gap_to", "flow_gap_to", "topic_gap_to", "mid_gap_to")
+
+
+def _apply_pause_style(ctx: Context) -> None:
+    """The channel's current pause lengths (editor_config `pause_settings`) win over the ones copied at prepare time."""
+    cfg_path = ctx.settings.engine / "editor_config.json"
+    cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+    pauses = {k: v for k, v in (cfg.get("pause_settings") or {}).items() if k in PAUSE_KEYS and isinstance(v, (int, float))}
+    if not pauses:
+        return
+    d = ctx.ws.json("work/decisions.json", {})
+    d["settings"] = {**(d.get("settings") or {}), **pauses}
+    atomic_write(ctx.ws.work / "decisions.json", json.dumps(d, indent=2, ensure_ascii=False))
+
+
 def _chunk_progress(lo: float, hi: float):
     """Map the renderer's per-chunk lines onto [lo, hi]: the talking camera fills the first half, the screen the second."""
     def parse(line: str) -> float | None:
@@ -111,6 +126,7 @@ def build(ctx: Context) -> dict[str, Any]:
         raise StepFailed("Apply a keep list before building the cut")
     o = ctx.job.options
     (ctx.ws.out / "qa_verdicts.json").unlink(missing_ok=True)  # verdicts belong to the previous cut's QA spots
+    _apply_pause_style(ctx)
     ctx.progress(0.03, "Building the edit list")
     ctx.run(vcut(ctx, "edl", ctx.ws.id), "Edit list")
     ctx.progress(0.1, "Cutting camera and screen")

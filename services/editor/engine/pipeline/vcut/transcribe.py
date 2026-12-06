@@ -25,13 +25,15 @@ MLX_REPO = "mlx-community/whisper-large-v3-mlx"
 
 
 def names_prompt(project: Project) -> str:
+    # The channel's names (editor_config `default_names`) always apply; a project's names.txt adds to them.
+    cfg_names = load_editor_config().get("default_names") or []
+    raw = ", ".join(cfg_names) if isinstance(cfg_names, list) else str(cfg_names or DEFAULT_NAMES)
     f = project.dir / "names.txt"
     if f.exists():
-        raw = f.read_text()
-    else:
-        cfg_names = load_editor_config().get("default_names") or []
-        raw = ", ".join(cfg_names) if isinstance(cfg_names, list) else str(cfg_names or DEFAULT_NAMES)
-    names = ", ".join(x.strip() for x in raw.replace("\n", ",").split(",") if x.strip())
+        raw = f"{raw}, {f.read_text()}"
+    seen: set[str] = set()
+    names = ", ".join(x for x in (x.strip() for x in raw.replace("\n", ",").split(","))
+                      if x and not (x.lower() in seen or seen.add(x.lower())))
     return DISFLUENT_PROMPT + (f" Today: {names}." if names else "")
 
 
