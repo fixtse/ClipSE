@@ -109,6 +109,8 @@ const CACHE = "editor-preview-media";
  * where the Cache API is unavailable (plain http), and to streaming if even that fails.
  */
 const PIECE = 8 * 1024 * 1024;
+/** Why the downloaded preview could not be kept (private window, storage full), shown over the player. */
+let keepFailed: string | null = null;
 
 /**
  * Fetches a file in 8 MB byte ranges, four at a time: the size comes from the first range's `Content-Range` (proxies
@@ -161,15 +163,21 @@ const localCopy = async (rel: string, onProgress: (got: number, total: number) =
     cache = await caches.open(CACHE);
     const hit = await cache.match(url);
     if (hit) return URL.createObjectURL(await hit.blob());
-  } catch {
+  } catch (e) {
     cache = null;
+    keepFailed = `Cache API unavailable (${e instanceof Error ? e.message : String(e)})`;
   }
   try {
     const blob = await downloadInPieces(url, onProgress);
     if (cache) {
       const base = url.split("?")[0];
       for (const key of await cache.keys()) if (key.url.split("?")[0].endsWith(base) && key.url !== new URL(url, location.href).href) await cache.delete(key);
-      await cache.put(url, new Response(blob, { headers: { "content-type": "video/mp4" } })).catch(() => undefined);
+      // Ask the browser not to evict it under storage pressure, and say so when it can't be kept.
+      await navigator.storage?.persist?.().catch(() => false);
+      await cache.put(url, new Response(blob, { headers: { "content-type": "video/mp4" } })).catch((e: unknown) => {
+        keepFailed = `${e instanceof Error ? e.name : "Error"}: ${e instanceof Error ? e.message : String(e)}`;
+        console.warn("[preview] could not keep the video in this browser", e);
+      });
     }
     return URL.createObjectURL(blob);
   } catch {
@@ -423,6 +431,13 @@ const App: React.FC = () => {
       </div>
     );
   return (
+    <>
+    {keepFailed ? (
+      <div style={{ position: "absolute", zIndex: 10, top: 8, left: 8, right: 8, padding: "6px 10px", borderRadius: 6, background: "rgba(180,83,9,0.92)", color: "#fff", font: "12px system-ui" }}>
+        This browser didn&apos;t keep the preview video, so it downloads again next time ({keepFailed}). A private window
+        or full browser storage causes this.
+      </div>
+    ) : null}
     <Player
       key={version}
       ref={ref}
@@ -441,6 +456,7 @@ const App: React.FC = () => {
       acknowledgeRemotionLicense
       style={{ width: "100%", height: "100%" }}
     />
+    </>
   );
 };
 
