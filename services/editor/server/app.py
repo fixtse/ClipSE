@@ -566,7 +566,8 @@ def put_plan(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
     atomic_write(w.dir / "plan.json", json.dumps(plan, indent=2, ensure_ascii=False))
     result: dict[str, Any] = {"warnings": [], "applied": False}
     if (w.out / "edl.json").exists():
-        resolved = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)}}
+        resolved = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)},
+                    "members": st.get("members") or []}
         result = {**compose(w.dir, resolved, images=images_for(settings.media_roots, resolved),
                             sfx_library=sfx_library(settings),
                             broll_clips=broll_clips_for(settings.media_roots, resolved)), "applied": True}
