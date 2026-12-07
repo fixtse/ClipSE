@@ -87,8 +87,18 @@ def _diff(exp: list[dict], heard: list[dict], flags: list) -> None:
               expected=" ".join(w["w"] for w in exp[i1:i2]))
 
 
-def _repeats(heard: list[dict], flags: list, window: float = 8.0) -> None:
+def _repeats(heard: list[dict], flags: list, exp: list[dict] | None = None, window: float = 8.0) -> None:
     toks = [w["n"] for w in heard]
+
+    def in_main_transcript(gram: list[str], t0: float, t1: float) -> bool:
+        """A back-to-back repeat the main (WhisperX) transcript of the cut does not have is the re-transcription
+        doubling a word, not the speaker."""
+        if not exp:
+            return True
+        near = [_canon(norm_token(w["w"])) for w in exp if w["end"] > t0 - 0.5 and w["start"] < t1 + 0.5]
+        g = [_canon(t) for t in gram]
+        return any(near[k:k + 2 * len(g)] == g + g for k in range(len(near) - 2 * len(g) + 1))
+
     seen_at: set[int] = set()
     for n in (5, 4, 3, 2, 1):
         for i in range(len(toks) - n):
@@ -101,6 +111,8 @@ def _repeats(heard: list[dict], flags: list, window: float = 8.0) -> None:
                 if toks[i + n:i + 2 * n] != gram:
                     continue
                 j = i + n
+                if not in_main_transcript(gram, heard[i]["start"], heard[j + n - 1]["end"]):
+                    continue
             else:
                 j = next((k for k in range(i + 1, len(toks) - n + 1)
                           if heard[k]["start"] - heard[i]["start"] <= window and toks[k:k + n] == gram), None)
@@ -195,7 +207,7 @@ def qa(project: Project, src: Path | None = None, model_name: str = "large-v3", 
     flags: list[dict] = []
     if diff:
         _diff(exp, heard, flags)
-    _repeats(heard, flags)
+    _repeats(heard, flags, exp)
     gaps = _pauses(env, heard, flags)
     _unheard(env, heard, exp, flags)
     spans = _unclear(heard, flags)
