@@ -14,6 +14,7 @@ import { SceneHeadlineSample } from "./SceneHeadlineSample";
 import { SceneImage } from "./SceneImage";
 import { SceneQuote } from "./SceneQuote";
 import { SceneSteps } from "./SceneSteps";
+import { VoiceDemo } from "./VoiceDemo";
 import { Stat } from "./Stat";
 import { Subscribe } from "./Subscribe";
 import { Tally } from "./Tally";
@@ -32,6 +33,7 @@ export const GRAPHICS: Record<string, React.FC<{ item: MotionItem }>> = {
   "scene-headline": SceneHeadlineSample,
   "scene-quote": SceneQuote,
   "scene-steps": SceneSteps,
+  "scene-voice": VoiceDemo,
   "scene-compare": SceneCompare,
   "scene-code": SceneCode,
   "scene-image": SceneImage,

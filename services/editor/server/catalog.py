@@ -102,6 +102,20 @@ GRAPHICS: list[dict] = [
         },
     },
     {
+        "type": "scene-voice",
+        "kind": "scene",
+        "description": "Voice commands driving a device's screen: each spoken command pops up in a speech bubble at the "
+                       "moment it is said and the screen it opens (a project image) rises under it. Use when the "
+                       "speaker lists things you can say to a device and what it shows; once, over the whole list.",
+        "fields": {
+            "title": "string, max 40 chars, e.g. 'Just ask the panel'",
+            "sub": "string? max 90 chars",
+            "steps": "[{say, image, caption?, at}] 2-4 steps: say = the command as spoken (max 40 chars), image = id "
+                     "of the project image of the screen it opens, caption = max 28 chars, at = anchor of the command",
+            "pip": "none | br | tr (default none)",
+        },
+    },
+    {
         "type": "product",
         "kind": "side",
         "description": "A device, product or brand beside the speaker: its photo or logo from the provided project "

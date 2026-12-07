@@ -241,6 +241,19 @@ def _auto_sfx(p: Plan, kind: str, a: int, b: int, fields: dict, library: dict) -
     return out
 
 
+def _project_image(p, ctx: dict, image_id: str) -> dict | None:
+    """Copy a provided project image next to the plan's media: its `src` (for staticFile) and `aspect`."""
+    src = ctx["images"].get(image_id)
+    if not src:
+        return None
+    media = p.P / "media"
+    media.mkdir(exist_ok=True)
+    dst = media / f"{image_id}{src.suffix.lower()}"
+    if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+        shutil.copyfile(src, dst)
+    return {"src": f"{p.name}/media/{dst.name}", "aspect": image_aspect(dst)}
+
+
 def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[str]) -> dict | None:
     """Copy the documented fields of a graphic, resolving nested anchors and project images."""
     p = anchors.p
@@ -326,19 +339,38 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
             return None
         if fields.get("answers") is not None:
             fields["answers"] = [str(a)[:16] for a in fields["answers"] if str(a).strip()][:3] if isinstance(fields["answers"], list) else []
+    if kind == "scene-voice":
+        steps = []
+        prev: int | None = None
+        for step in (fields.get("steps") or [])[:4]:
+            if not isinstance(step, dict) or not str(step.get("say", "")).strip():
+                continue
+            src = _project_image(p, ctx, str(step.get("image", "")))
+            if not src:
+                warnings.append(f"{item.get('id')}: step image '{step.get('image')}' was not provided, step skipped")
+                continue
+            entry = {"say": str(step["say"]).strip().strip('"\u201c\u201d')[:40], **src,
+                     **({"caption": str(step["caption"])[:28]} if step.get("caption") else {})}
+            if step.get("at") is not None:
+                try:
+                    prev = anchors.entry(step["at"], entry["say"], prev)
+                    entry["at"] = p.W(prev)
+                except PlanError as e:
+                    warnings.append(f"{item.get('id')}: step anchor: {e}")
+            steps.append(entry)
+        if len(steps) < 2:
+            warnings.append(f"{item.get('id')}: scene-voice needs at least 2 steps with images, skipped")
+            return None
+        fields["steps"] = steps
+        fields["title"] = str(fields.get("title") or "")[:40]
+        fields["sub"] = str(fields.get("sub") or "")[:90] or None
     if kind in ("scene-image", "product"):
         image_id = str(fields.pop("image", ""))
         src = ctx["images"].get(image_id)
         if not src:
             warnings.append(f"{item.get('id')}: image '{image_id}' was not provided, skipped")
             return None
-        media = p.P / "media"
-        media.mkdir(exist_ok=True)
-        dst = media / f"{image_id}{src.suffix.lower()}"
-        if not dst.exists() or dst.stat().st_size != src.stat().st_size:
-            shutil.copyfile(src, dst)
-        fields["src"] = f"{p.name}/media/{dst.name}"
-        fields["aspect"] = image_aspect(dst)
+        fields.update(_project_image(p, ctx, image_id) or {})
         if kind == "product":
             fields["name"] = str(fields.get("name") or "")[:40]
             fields["sub"] = str(fields.get("sub") or "")[:50] or None
