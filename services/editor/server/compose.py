@@ -493,7 +493,11 @@ def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Pat
                 length = max(0.0, float(c["length"])) if c.get("length") is not None else None
             except (TypeError, ValueError):
                 length = None
-            picks.append((src, c.get("start"), length))
+            try:
+                end = float(c["end"]) if c.get("end") is not None else None
+            except (TypeError, ValueError):
+                end = None
+            picks.append((src, c.get("start"), length, end))
         if not picks:
             continue
         # Never cut a clip shorter than MIN_BROLL_PIECE_S: drop the extra clips instead.
@@ -503,25 +507,34 @@ def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Pat
             continue
         taken.append((t0, t1))
         # Clips share the range in proportion to their `length` (equal shares for clips without one).
-        given = [ln for _, _, ln in picks if ln]
+        given = [ln for _, _, ln, _ in picks if ln]
         fallback = (sum(given) / len(given)) if given else 1.0
-        weights = [ln or fallback for _, _, ln in picks]
+        weights = [ln or fallback for _, _, ln, _ in picks]
         slots = [(t1 - t0) * wt / sum(weights) for wt in weights]
         at = t0
-        for k, (src, start, _len) in enumerate(picks):
+        for k, (src, start, _len, end) in enumerate(picks):
             slot = slots[k]
             dur = durations.setdefault(str(src), _duration(src))
-            room = max(0.0, dur - slot)
+            if end is not None and not 0 < end <= dur:
+                end = None
             try:
-                s0 = min(room, max(0.0, float(start)))
+                wanted = max(0.0, float(start))
             except (TypeError, ValueError):
-                s0 = room / 2  # the middle of a clip is usually steadier than its first second
+                wanted = None
+            if end is not None:
+                # Trimmed: start at the in point (or as late as fits), never before it; a short part holds its last frame.
+                s0 = min(wanted or 0.0, end - 0.05)
+                if end - s0 > slot and wanted is None:
+                    s0 = (end - slot) / 2
+            else:
+                room = max(0.0, dur - slot)
+                s0 = room / 2 if wanted is None else min(room, wanted)  # the middle of a clip is usually steadier
             color = camera_color.stored(src) or {}
-            digest = hashlib.sha1(json.dumps([str(src), round(s0, 3), round(slot, 3), color, p.edl["fps"]],
+            digest = hashlib.sha1(json.dumps([str(src), round(s0, 3), round(slot, 3), end, color, p.edl["fps"]],
                                              sort_keys=True).encode()).hexdigest()[:10]
             rel = f"media/broll/{bid}_{k}_{digest}.mp4"
             jobs.append({"src": str(src), "dst": rel, "start": round(s0, 3), "duration": round(slot, 3),
-                         "color": color})
+                         "color": color, **({"end": round(end, 3)} if end is not None else {})})
             segments.append({"from": round(at, 3), "to": round(at + slot, 3), "src": rel,
                              "style": style, "group": bid, "first": k == 0, "last": k == len(picks) - 1,
                              "aspect": aspects.setdefault(str(src), _aspect(src)),

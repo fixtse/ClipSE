@@ -40,7 +40,10 @@ def main() -> None:
         fit = "scale=w='min(3840,iw)':h='min(2160,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
         vf = f"{camera_filter(src, job.get('color') or {})}{fit},fps={fps},tpad=stop_mode=clone:stop_duration={dur + 1:.3f},format=yuv420p"
         tmp = dst.with_suffix(".tmp.mp4")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{float(job['start']):.3f}", "-i", str(src), "-an",
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{float(job['start']):.3f}",
+                        # A clip's out point: nothing after it is shown (the last frame is held instead).
+                        *(["-t", f"{max(0.05, float(job['end']) - float(job['start'])):.3f}"] if job.get("end") else []),
+                        "-i", str(src), "-an",
                         "-vf", vf, "-t", f"{dur + 0.5:.3f}", *hw.encoder_args("40M"), "-r", fps, "-movflags", "+faststart",
                         str(tmp)], check=True)
         tmp.rename(dst)

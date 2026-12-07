@@ -42,14 +42,15 @@ def test_compose_resolves_anchors_graphics_and_chapters(project):
     assert result["mode"] == "window"
     assert layout["window"]["w"] == 0.66 and layout["card"]["x"] == 0.715
     assert len(layout["full"]) == 1 and layout["full"][0]["from"] == 0.0
-    types = [it["type"] for it in motion["items"]]
-    assert types == ["stat", "callout", "scene-steps"]
-    stat = motion["items"][0]
+    # Automatic items (the "Hi, I'm …" name tag) come from the words, not the plan.
+    planned = [it for it in motion["items"] if not str(it.get("id", "")).startswith("auto-")]
+    assert [it["type"] for it in planned] == ["stat", "callout", "scene-steps"]
+    stat = planned[0]
     # Word 5 was cut: the span starts at the next kept word (8).
     assert stat["from"]["w"] == 8 and stat["fullscreen"] is True and stat["value"] == 12.0
-    callout = motion["items"][1]
+    callout = planned[1]
     assert callout["lines"][1]["at"] == {"w": 16, "pad": 0.0}
-    steps = motion["items"][2]
+    steps = planned[2]
     assert steps["steps"][1]["at"]["w"] == 21
     assert [c["title"] for c in motion["chapters"]] == ["Sync"]
     joined = " ".join(result["warnings"])
@@ -141,6 +142,12 @@ def test_brolls_share_their_range_across_clips_and_hash_their_inputs(project, tm
     compose(ws.dir, plan, broll_clips={"c1": clip})
     a, b = json.loads((ws.out / "layout.json").read_text())["brolls"]
     assert abs((b["to"] - b["from"]) - 3 * (a["to"] - a["from"])) < 0.01 and a["to"] == b["from"]
+
+    # A trimmed clip: shown from its in point, never past its out point (the prep holds the last frame).
+    plan["brolls"] = [{"id": "B1", "from": {"w": 8}, "to": {"w": 17}, "clips": [{"clip": "c1", "start": 1, "end": 2}]}]
+    compose(ws.dir, plan, broll_clips={"c1": clip})
+    job, = json.loads((ws.out / "broll_jobs.json").read_text())
+    assert job["end"] == 2 and job["start"] == 1
 
 
 LIBRARY = {name: {"duration": 0.5, "peak_at": 0.3} for name in (
