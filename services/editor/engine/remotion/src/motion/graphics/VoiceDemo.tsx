@@ -122,17 +122,6 @@ export const VoiceDemo: React.FC<{ item: MotionItem }> = ({ item }) => {
                     “{s.say.slice(0, typed)}
                     <span style={{ opacity: typed >= s.say.length ? 1 : 0 }}>”</span>
                   </div>
-                  <div
-                    style={{
-                      position: "absolute",
-                      bottom: -16,
-                      left: COL_W / 2 - 14,
-                      width: 28,
-                      height: 28,
-                      background: theme.accent,
-                      clipPath: "polygon(0 0, 100% 0, 50% 60%)",
-                    }}
-                  />
                 </div>
                 <div
                   style={{
