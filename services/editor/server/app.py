@@ -482,6 +482,7 @@ def _qa_spots(w: Workspace) -> list[dict[str, Any]]:
     spots = (w.json("out/qa.json", {}) or {}).get("spots") or []
     words = (w.json("out/transcript_cut.json", {}) or {}).get("words") or []
     verdicts = w.json("out/qa_verdicts.json", {}) or {}
+    fine = w.json("work/qa_fine.json", []) or []
     out = []
     for i, s in enumerate(spots):
         t, end = float(s.get("t", 0)), float(s.get("end", s.get("t", 0)))
@@ -491,10 +492,24 @@ def _qa_spots(w: Workspace) -> list[dict[str, Any]]:
         # word right before a pause is what "Shorten pause" attaches to.
         before = [{"w": x["w"], "start": x["start"], "src": x["src_i"]} for x in words
                   if x.get("src_i") is not None and x["start"] < t and x["end"] < t - 0.4][-3:]
+        core = [x["src"] for x in near]
         near = before + near
+        verdict = verdicts.get(f"{t:.2f}") or _fine_before(fine, s.get("flags", []), core)
         out.append({"index": i, "t": t, "end": end, "severity": s.get("severity", "low"), "flags": s.get("flags", []),
-                    "words": near[:80], "verdict": verdicts.get(f"{t:.2f}")})
+                    "words": near[:80], "verdict": verdict})
     return out
+
+
+def _fine_before(fine: list[dict[str, Any]], flags: list[dict[str, Any]], src: list[int]) -> dict[str, Any] | None:
+    """A spot the creator already marked fine in an earlier build: the same kinds of flag on mostly the same recorded
+    words (source indexes do not move when the cut changes, cut times do)."""
+    kinds = {str(f.get("kind")) for f in flags}
+    here = set(src)
+    for entry in fine:
+        was = set(entry.get("src") or [])
+        if kinds <= set(entry.get("kinds") or []) and here and was and len(here & was) >= 0.5 * min(len(here), len(was)):
+            return {"verdict": "fine", "words": [], "carried": True}
+    return None
 
 
 @app.put("/edits/{edit_id}/qa/{index}", dependencies=[Depends(authorized)])
@@ -527,6 +542,16 @@ def put_qa_verdict(edit_id: str, index: int, body: dict[str, Any]) -> dict[str, 
     else:
         verdicts.pop(key, None)
     atomic_write(w.out / "qa_verdicts.json", json.dumps(verdicts, indent=2) + "\n")
+    # "Fine" is remembered by recorded words, so the same spot is not asked again after the next build.
+    spot = next((x for x in _qa_spots(w) if x["index"] == index), None)
+    if spot:
+        t, end = spot["t"], spot["end"]
+        src = sorted({x["src"] for x in spot["words"] if x["start"] >= t - 0.4 and x["start"] <= end + 0.4})
+        kinds = sorted({str(f.get("kind")) for f in spot["flags"]})
+        fine = [e for e in (w.json("work/qa_fine.json", []) or []) if not set(e.get("src") or []) & set(src)]
+        if verdict == "fine" and src:
+            fine.append({"src": src, "kinds": kinds})
+        atomic_write(w.work / "qa_fine.json", json.dumps(fine, indent=2) + "\n")
     return {"verdict": verdicts.get(key), **result}
 
 
