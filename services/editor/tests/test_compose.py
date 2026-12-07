@@ -136,6 +136,12 @@ def test_brolls_share_their_range_across_clips_and_hash_their_inputs(project, tm
     joined = " ".join(result["warnings"])
     assert "overlaps" in joined and "'nope' was not provided" in joined
 
+    # A paced sequence: each clip's `length` sets its share of the range.
+    plan["brolls"] = [{"id": "B1", "from": {"w": 8}, "to": {"w": 17}, "clips": [{"clip": "c1", "length": 1}, {"clip": "c1", "length": 3}]}]
+    compose(ws.dir, plan, broll_clips={"c1": clip})
+    a, b = json.loads((ws.out / "layout.json").read_text())["brolls"]
+    assert abs((b["to"] - b["from"]) - 3 * (a["to"] - a["from"])) < 0.01 and a["to"] == b["from"]
+
 
 LIBRARY = {name: {"duration": 0.5, "peak_at": 0.3} for name in (
     "tech-whoosh-in", "tech-whoosh-out", "tech-transition", "tech-pop", "tech-chirp", "tech-click", "tech-bell",

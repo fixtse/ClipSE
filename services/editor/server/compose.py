@@ -489,7 +489,11 @@ def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Pat
             if src is None:
                 warnings.append(f"b-roll {bid}: clip '{c.get('clip')}' was not provided, skipped")
                 continue
-            picks.append((src, c.get("start")))
+            try:
+                length = max(0.0, float(c["length"])) if c.get("length") is not None else None
+            except (TypeError, ValueError):
+                length = None
+            picks.append((src, c.get("start"), length))
         if not picks:
             continue
         # Never cut a clip shorter than MIN_BROLL_PIECE_S: drop the extra clips instead.
@@ -498,8 +502,14 @@ def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Pat
             warnings.append(f"b-roll {bid}: range is shorter than 0.8 s, skipped")
             continue
         taken.append((t0, t1))
-        slot = (t1 - t0) / len(picks)
-        for k, (src, start) in enumerate(picks):
+        # Clips share the range in proportion to their `length` (equal shares for clips without one).
+        given = [ln for _, _, ln in picks if ln]
+        fallback = (sum(given) / len(given)) if given else 1.0
+        weights = [ln or fallback for _, _, ln in picks]
+        slots = [(t1 - t0) * wt / sum(weights) for wt in weights]
+        at = t0
+        for k, (src, start, _len) in enumerate(picks):
+            slot = slots[k]
             dur = durations.setdefault(str(src), _duration(src))
             room = max(0.0, dur - slot)
             try:
@@ -512,10 +522,11 @@ def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Pat
             rel = f"media/broll/{bid}_{k}_{digest}.mp4"
             jobs.append({"src": str(src), "dst": rel, "start": round(s0, 3), "duration": round(slot, 3),
                          "color": color})
-            segments.append({"from": round(t0 + k * slot, 3), "to": round(t0 + (k + 1) * slot, 3), "src": rel,
+            segments.append({"from": round(at, 3), "to": round(at + slot, 3), "src": rel,
                              "style": style, "group": bid, "first": k == 0, "last": k == len(picks) - 1,
                              "aspect": aspects.setdefault(str(src), _aspect(src)),
                              **({"note": str(b["note"])[:120]} if b.get("note") else {})})
+            at += slot
     return segments, jobs
 
 
