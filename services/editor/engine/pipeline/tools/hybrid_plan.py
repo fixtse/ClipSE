@@ -104,6 +104,9 @@ for i, (s, e) in enumerate(segments):
         frames.append(("fancy" if cut_fancy(f) else "plain", f))
         seg_of[f] = s
 
+# The end screen after the last word is drawn whole by Remotion, like a chapter card.
+frames += [("card", None)] * jsround(plan.get("endScreenSeconds", 0) * fps)
+
 runs = []
 for F, (kind, cut) in enumerate(frames):
     k = "remotion" if kind in ("card", "fancy") else "ffmpeg"

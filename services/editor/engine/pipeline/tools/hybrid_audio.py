@@ -88,7 +88,8 @@ def main() -> None:
     chapters = sorted(jsround(tref(c["at"]) * fps) for c in plan.get("chapters", []))
     bounds = [0] + chapters + [total_cut]
     segs = [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
-    total = total_cut + len(chapters) * card_frames
+    # The end screen after the last word: no voice, the music plays on and fades out with the video.
+    total = total_cut + len(chapters) * card_frames + jsround(plan.get("endScreenSeconds", 0) * fps)
     out = np.zeros((total * spf, 2), np.float32)
 
     # 1. Voice per chapter segment

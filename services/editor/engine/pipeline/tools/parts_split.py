@@ -108,6 +108,8 @@ for k, name in enumerate(parts):
                      for c in motion.get("chapters", [])
                      if isinstance(c["at"], dict) and (inside(c["at"]) or (k > 0 and c["at"]["w"] == lo))],
     }
+    if k + 1 < len(parts):
+        M.pop("endScreenSeconds", None)  # only the last part ends the video
     (P / "layout.json").write_text(json.dumps(L, indent=2) + "\n")
     (P / "motion.json").write_text(json.dumps(M, indent=2) + "\n")
     final_s = dur + len(M["chapters"]) * card_s

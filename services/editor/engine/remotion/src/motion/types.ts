@@ -47,6 +47,8 @@ export type MotionPlan = {
   items: MotionItem[];
   chapters?: Chapter[];
   chapterSeconds?: number;
+  /** Seconds of end screen appended after the last word (0 / absent: none). */
+  endScreenSeconds?: number;
   chapterStyle?: "A" | "B" | "C";
   chapterSfx?: string;
   music?: { file: string; lufs: number; gainDb?: number; label?: string };

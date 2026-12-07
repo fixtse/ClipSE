@@ -1,6 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Audio, CalculateMetadataFunction, Freeze, interpolate, Sequence, Series, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { calculateMainMetadata, Main, MainProps } from "./Main";
+import { EndScreen } from "./motion/EndScreen";
 import { ChapterCardA, ChapterCardB, ChapterCorner, CORNER_SECONDS } from "./motion/chapters";
 import { theme } from "./motion/theme";
 import { CutWord, sfxUrl } from "./motion/types";
@@ -25,6 +26,7 @@ export type FinalProps = MainProps & {
   speech?: [number, number][];
   cardSpans?: [number, number][];
   cardFrames?: number;
+  endFrames?: number;
   musicExists?: boolean;
 };
 
@@ -58,6 +60,8 @@ export const calculateFinalMetadata: CalculateMetadataFunction<FinalProps> = asy
     return [s, s + cardFrames / fps];
   });
 
+  // The end screen after the last word (YouTube's end-screen elements go over it).
+  const endFrames = Math.max(0, Math.round((plan?.endScreenSeconds ?? 0) * fps));
   const music = props.music ?? plan?.music;
   let musicExists = false;
   if (music?.file) {
@@ -67,8 +71,8 @@ export const calculateFinalMetadata: CalculateMetadataFunction<FinalProps> = asy
 
   return {
     ...base,
-    durationInFrames: total + chapters.length * cardFrames,
-    props: { ...props, segments, cards: chapters, speech, cardSpans, cardFrames, musicExists },
+    durationInFrames: total + chapters.length * cardFrames + endFrames,
+    props: { ...props, segments, cards: chapters, speech, cardSpans, cardFrames, endFrames, musicExists },
   };
 };
 
@@ -115,7 +119,8 @@ const musicGain = (
 };
 
 export const Final: React.FC<FinalProps> = (props) => {
-  const { segments = [], cards = [], cardFrames = 55, speech = [], cardSpans = [], sfxLib = {} } = props;
+  const { segments = [], cards = [], cardFrames = 55, endFrames = 0, speech = [], cardSpans = [], sfxLib = {} } = props;
+  const lastSeg = segments[segments.length - 1];
   const chapterStyle = props.chapterStyle ?? props.plan?.chapterStyle ?? "A";
   const chapterSfx = props.plan?.chapterSfx ?? "whoosh_transition";
   const layer = props.resolveLayer;
@@ -168,6 +173,19 @@ export const Final: React.FC<FinalProps> = (props) => {
             ) : null}
           </React.Fragment>
         ))}
+        {endFrames > 0 && lastSeg ? (
+          <Series.Sequence durationInFrames={endFrames}>
+            {visual ? (
+              <EndScreen
+                backdrop={
+                  <Freeze frame={Math.max(0, lastSeg.end - 1)}>
+                    <Main {...props} plan={afterCard(props.plan, lastSeg.start, fps)} resolveLayer={undefined} silent />
+                  </Freeze>
+                }
+              />
+            ) : null}
+          </Series.Sequence>
+        ) : null}
       </Series>
       {cardFrames === 0
         ? cards.map((c) => (

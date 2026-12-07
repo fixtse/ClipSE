@@ -656,6 +656,11 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
             motion["sfx"] = extra_sfx
         if auto_sfx and CHAPTER_SFX in library:
             motion["chapterSfx"] = CHAPTER_SFX
+    # The end screen after the last word: room for YouTube's end-screen elements (8 s; `"endScreen": false` removes it).
+    end = plan.get("endScreen", {})
+    end_s = 0.0 if end is False else min(20.0, max(5.0, float((end or {}).get("seconds", 8) if isinstance(end, dict) else 8)))
+    if end_s:
+        motion["endScreenSeconds"] = end_s
     (project_dir / "out/motion.json").write_text(json.dumps(motion, indent=2) + "\n")
     return {
         "warnings": warnings,
@@ -664,7 +669,7 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         "fullRanges": len(layout_out.get("full", [])),
         "brolls": len({b["group"] for b in layout_out.get("brolls", [])}),
         "mode": mode,
-        "durationS": round(p.END + seconds * len(chapter_list), 2),
+        "durationS": round(p.END + seconds * len(chapter_list) + end_s, 2),
     }
 
 
