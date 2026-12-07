@@ -126,6 +126,7 @@ GRAPHICS: list[dict] = [
             "image": "id of one of the provided project images",
             "name": "string, max 40 chars, e.g. 'Sonoff ZBDongle-E'",
             "sub": "string? max 50 chars, e.g. what it is or its price as said",
+            "logo": "bool? the image is a logo (shown smaller); detected from the image when omitted",
         },
     },
     {

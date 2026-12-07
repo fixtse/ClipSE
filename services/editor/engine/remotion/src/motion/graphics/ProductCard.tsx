@@ -38,8 +38,11 @@ export const ProductCard: React.FC<{ item: MotionItem }> = ({ item }) => {
   // A slow drift while it is on screen keeps the still photo alive.
   const drift = interpolate(t, [from, to + 0.3], [0, 1], CLAMP);
   const textH = (name ? 150 : 0) + (sub ? 90 : 0);
-  const maxH = BOX_H - textH;
-  const fit = aspect > BOX_W / maxH ? { width: BOX_W, height: BOX_W / aspect } : { width: maxH * aspect, height: maxH };
+  // A logo (`logo`, detected from the image) is a mark, not a device: about half the size of a product photo.
+  const scale = item.logo ? 0.5 : 1;
+  const maxH = (BOX_H - textH) * scale;
+  const maxW = BOX_W * scale;
+  const fit = aspect > maxW / maxH ? { width: maxW, height: maxW / aspect } : { width: maxH * aspect, height: maxH };
   const side = item.side === "right" ? "right" : "left";
   const textShadow = "0 4px 18px rgba(0,0,0,0.55), 0 2px 4px rgba(0,0,0,0.6)";
   return (

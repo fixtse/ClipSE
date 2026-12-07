@@ -254,6 +254,30 @@ def _project_image(p, ctx: dict, image_id: str) -> dict | None:
     return {"src": f"{p.name}/media/{dst.name}", "aspect": image_aspect(dst)}
 
 
+def is_logo(path: Path) -> bool:
+    """A flat-colour graphic (brand or app logo) rather than a photo of a device: nearly all of its visible pixels fall
+    into a handful of colours. Logos are shown smaller than products."""
+    try:
+        from PIL import Image
+
+        with Image.open(path) as im:
+            im = im.convert("RGBA")
+            im.thumbnail((128, 128))
+            counts: dict[tuple[int, int, int], int] = {}
+            total = 0
+            for r, g, b, a in im.getdata():
+                if a > 200:
+                    key = (r >> 4, g >> 4, b >> 4)
+                    counts[key] = counts.get(key, 0) + 1
+                    total += 1
+    except Exception:  # noqa: BLE001 - an unreadable image is shown as a product
+        return False
+    if not total:
+        return False
+    top6 = sum(sorted(counts.values(), reverse=True)[:6]) / total
+    return len(counts) <= 60 and top6 >= 0.88
+
+
 def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[str]) -> dict | None:
     """Copy the documented fields of a graphic, resolving nested anchors and project images."""
     p = anchors.p
@@ -372,6 +396,8 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
             return None
         fields.update(_project_image(p, ctx, image_id) or {})
         if kind == "product":
+            logo = fields.get("logo")
+            fields["logo"] = bool(logo) if isinstance(logo, bool) else is_logo(src)
             fields["name"] = str(fields.get("name") or "")[:40]
             fields["sub"] = str(fields.get("sub") or "")[:50] or None
     if kind == "stat":
