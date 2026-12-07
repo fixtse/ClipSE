@@ -338,9 +338,10 @@ def visuals(ctx: Context) -> dict[str, Any]:
     base = composer.visuals_layout(ctx.ws.dir, mode)
     atomic_write(ctx.ws.out / "layout.json", json.dumps(base, indent=2) + "\n")
 
-    if mode != "full" and o.get("face", True):
+    if o.get("face", True) and (mode != "full" or not screen):
+        # Full-frame talking head: only the face position is measured (corner picture-in-picture, zoom origin).
         ctx.progress(0.05, "Framing the speaker")
-        args = [proj_arg(ctx)] + (["--keep-box"] if mode == "window" else [])
+        args = [proj_arg(ctx)] + (["--keep-box"] if mode in ("window", "full") else [])
         code = ctx.run(tool(ctx, "facecard", *args), "Face card", ok_codes=(0, 1))
         card = (ctx.ws.json("out/layout.json", {}) or {}).get("card")
         if card:

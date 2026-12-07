@@ -1,6 +1,6 @@
 import React from "react";
 import { Easing, getInputProps, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { CameraCrop, FaceContext } from "../lib/camera";
+import { CameraCrop, CameraVideoContext, FaceContext } from "../lib/camera";
 import { CANVAS_BG, EDGE_GRADIENT, SPRING_IN, SPRING_POP, theme } from "./theme";
 import { FocusBox, isScene, MotionItem } from "./types";
 
@@ -109,12 +109,6 @@ export const PIP_BOXES: Record<Exclude<PipPosition, "none">, { left: number; top
   br: { left: 1380, top: 680, w: 496, h: 356 },
 };
 
-const tighterFraming = (c: { faceX: number; top: number; zoom: number }, k: number) => {
-  const zoom = c.zoom * k;
-  const faceY = c.top + 0.4 / c.zoom;
-  return { faceX: c.faceX, zoom, top: Math.max(0, Math.min(1 - 1 / zoom, faceY - 0.4 / zoom)) };
-};
-
 const currentTalkingSrc = () => {
   try {
     const p = getInputProps() as { project?: string; proxy?: boolean };
@@ -132,9 +126,16 @@ export const SpeakerPip: React.FC<{ at: number; pos: Exclude<PipPosition, "none"
   radius = 28,
 }) => {
   const { frame, fps } = useMotionTime();
+  const video = React.useContext(CameraVideoContext);
   const src = currentTalkingSrc();
-  const face = React.useContext(FaceContext) ?? { faceX: 0.5, top: 0, zoom: 1.22 };
-  if (!src) return null;
+  const measured = React.useContext(FaceContext);
+  // Unmeasured values (no face card for this edit) fall back to a safe framing.
+  const face = {
+    faceX: Number.isFinite(measured?.faceX) ? measured!.faceX : 0.5,
+    top: Number.isFinite(measured?.top) ? measured!.top : 0,
+    zoom: Number.isFinite(measured?.zoom) ? measured!.zoom : 1.22,
+  };
+  if (!src && !video) return null;
   const p = sprSec(frame, fps, at + 0.1, SPRING_POP);
   const box = PIP_BOXES[pos];
   return (
@@ -154,7 +155,8 @@ export const SpeakerPip: React.FC<{ at: number; pos: Exclude<PipPosition, "none"
       }}
     >
       <div style={{ position: "relative", width: "100%", height: "100%", borderRadius: radius - 2, overflow: "hidden", background: "#000" }}>
-        <CameraCrop src={src} bw={box.w - 4} bh={box.h - 4} card={pos === "right" || pos === "left" ? face : tighterFraming(face, 1.28)} muted />
+        {/* Corner boxes show the camera's whole height (head to chin), trimmed at the sides around the face. */}
+        <CameraCrop src={src ?? ""} bw={box.w - 4} bh={box.h - 4} card={pos === "right" || pos === "left" ? face : { faceX: face.faceX, top: 0, zoom: 1 }} muted />
       </div>
     </div>
   );

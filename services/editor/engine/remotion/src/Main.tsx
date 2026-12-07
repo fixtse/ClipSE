@@ -13,7 +13,7 @@ import {
   useVideoConfig,
   Video,
 } from "remotion";
-import { CameraCrop, Card, FaceContext } from "./lib/camera";
+import { CameraCrop, CameraVideoContext, Card, FaceContext } from "./lib/camera";
 import { CutWord, Edl, loadEdl, projectFile } from "./lib/edl";
 import { MotionLayer, presence, reframe, scenePresence, SfxLib, SfxTrack } from "./motion/MotionLayer";
 import { BrollLayer, BrollSegment } from "./motion/broll";
@@ -375,7 +375,7 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
   );
 
   const foreground = (
-    <>
+    <CameraVideoContext.Provider value={(style) => talkingVideo(true, style)}>
       {layout.phones?.length ? <PhoneLayer phones={layout.phones} resolve={(s) => projectFile(project, s)} /> : null}
       {full && plan ? (
         <FaceContext.Provider value={card}>
@@ -385,7 +385,7 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
       {layout.brolls?.length ? (
         <BrollLayer brolls={layout.brolls} resolve={(s) => projectFile(project, s)} talking={talking} faceX={card.faceX} />
       ) : null}
-    </>
+    </CameraVideoContext.Provider>
   );
 
   const effects = (

@@ -25,3 +25,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["vcut"]
+
+[tool.uv]
+# rapidocr pulls in opencv-python unpinned; OpenCV 5 dropped the Haar face detector that facecard/facetrack use, and two
+# OpenCV builds would fight over the same `cv2` module.
+constraint-dependencies = ["opencv-python<4.12"]

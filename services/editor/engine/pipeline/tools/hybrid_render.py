@@ -257,7 +257,9 @@ def composite_overlays(job: tuple) -> int:
             fg = np.clip(fg * a + bg * (1 - a), 0, 255).astype(np.uint8)
         fg = cv2.subtract(fg, 2)  # MATCH: Chrome draws video 2 levels darker than ffmpeg's conversion
         g = cv2.imread(str(ov / f"{k:06d}.png"), cv2.IMREAD_UNCHANGED)
-        if g is not None and g.shape[2] == 4 and g[..., 3].any():
+        if g is not None and g.ndim == 3 and g.shape[2] == 3:
+            fg = g  # saved without alpha: a fully opaque frame (a full-screen scene) replaces the camera
+        elif g is not None and g.shape[2] == 4 and g[..., 3].any():
             a = g[..., 3:].astype(np.float32) / 255
             fg = (g[..., :3] * a + fg * (1 - a) + 0.5).astype(np.uint8)
         if not cv2.imwrite(str(rem / f"{k:06d}.jpeg"), fg, [cv2.IMWRITE_JPEG_QUALITY, q]):
@@ -358,7 +360,10 @@ def composite_overlays_gpu(jobs: list, src: Path, fps: float, ov: Path, rem: Pat
                     fg = (fg * a + bg * (1 - a)).clamp(0, 255)
                 fg = fg.round().clamp(0, 255) - 2  # MATCH: Chrome draws video 2 levels darker
                 fg = fg.clamp(0, 255)
-                if g is not None and g.shape[2] == 4:
+                if g is not None and g.ndim == 3 and g.shape[2] == 3:
+                    # Saved without alpha: a fully opaque frame (a full-screen scene) replaces the camera.
+                    fg = torch.from_numpy(g).to(dev).permute(2, 0, 1)[None].float()
+                elif g is not None and g.shape[2] == 4:
                     gt = torch.from_numpy(g).to(dev).permute(2, 0, 1)[None].float()
                     al = gt[:, 3:] / 255
                     fg = gt[:, :3] * al + fg * (1 - al)
