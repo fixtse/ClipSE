@@ -326,7 +326,7 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
             return None
         if fields.get("answers") is not None:
             fields["answers"] = [str(a)[:16] for a in fields["answers"] if str(a).strip()][:3] if isinstance(fields["answers"], list) else []
-    if kind == "scene-image":
+    if kind in ("scene-image", "product"):
         image_id = str(fields.pop("image", ""))
         src = ctx["images"].get(image_id)
         if not src:
@@ -339,6 +339,9 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
             shutil.copyfile(src, dst)
         fields["src"] = f"{p.name}/media/{dst.name}"
         fields["aspect"] = image_aspect(dst)
+        if kind == "product":
+            fields["name"] = str(fields.get("name") or "")[:40]
+            fields["sub"] = str(fields.get("sub") or "")[:50] or None
     if kind == "stat":
         try:
             fields["value"] = float(fields.get("value", 0))

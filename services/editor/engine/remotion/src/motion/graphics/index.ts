@@ -5,6 +5,7 @@ import { LowerThird } from "./LowerThird";
 import { MemberCredits } from "./MemberCredits";
 import { NameTag } from "./NameTag";
 import { PopupList } from "./PopupList";
+import { ProductCard } from "./ProductCard";
 import { Question } from "./Question";
 import { SceneBoard } from "./SceneBoard";
 import { SceneCode } from "./SceneCode";
@@ -40,6 +41,7 @@ export const GRAPHICS: Record<string, React.FC<{ item: MotionItem }>> = {
   question: Question,
   subscribe: Subscribe,
   "member-credits": MemberCredits,
+  product: ProductCard,
 };
 
 /** Overlays that bring their own card and need no darkening shade behind them. */

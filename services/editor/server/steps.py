@@ -435,7 +435,7 @@ def _music(ctx: Context, plan: dict, build_bed: bool) -> dict | None:
 
 
 def images_for(media_roots: list[Path], plan: dict) -> dict[str, Path]:
-    """Project images the plan may show (`scene-image`), limited to files inside the media folders."""
+    """Project images the plan may show (`scene-image`, `product`), limited to files inside the media folders."""
     out = {}
     for key, value in (plan.get("images") or {}).items():
         path = Path(str(value))

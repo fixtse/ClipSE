@@ -102,6 +102,19 @@ GRAPHICS: list[dict] = [
         },
     },
     {
+        "type": "product",
+        "kind": "side",
+        "description": "A device, product or brand beside the speaker: its photo or logo from the provided project "
+                       "images, with the name under it. Use when the speaker names something that has a project image, "
+                       "from that word for 3-6 s.",
+        "fields": {
+            "side": "left | right",
+            "image": "id of one of the provided project images",
+            "name": "string, max 40 chars, e.g. 'Sonoff ZBDongle-E'",
+            "sub": "string? max 50 chars, e.g. what it is or its price as said",
+        },
+    },
+    {
         "type": "member-credits",
         "kind": "side",
         "description": "Thank-you credits: the channel's active members' names scroll up beside the speaker while they "
