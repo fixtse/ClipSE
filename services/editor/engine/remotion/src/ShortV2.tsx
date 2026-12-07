@@ -146,6 +146,8 @@ const PillCaptions: React.FC<{ chunks: Chunk[]; y: number }> = ({ chunks, y }) =
                 lineHeight: 1.05,
                 color: on ? "transparent" : "#fff",
                 background: on ? ACCENT_GRAD : undefined,
+                padding: on ? "0 0.08em" : undefined,
+                margin: on ? "0 -0.08em" : undefined,
                 WebkitBackgroundClip: on ? "text" : undefined,
                 backgroundClip: on ? "text" : undefined,
               }}

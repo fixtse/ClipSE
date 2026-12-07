@@ -42,6 +42,9 @@ export const Stat: React.FC<{ item: MotionItem }> = ({ item }) => {
           fontWeight: 900,
           letterSpacing: "-0.05em",
           lineHeight: 0.95,
+          // tight tracking pushes the last digit past the box; pad so the gradient covers it
+          padding: "0 0.12em",
+          margin: "0 -0.12em",
           color: "transparent",
           background: theme.accentGrad,
           WebkitBackgroundClip: "text",
