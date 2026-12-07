@@ -340,9 +340,9 @@ def _decide(edit_id: str, fn) -> dict[str, Any]:
 
 @app.put("/edits/{edit_id}/keeps", dependencies=[Depends(authorized)])
 def put_keeps(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    result = _decide(edit_id, lambda w: dec.apply_keeps(w, body))
-    # Applied to the live preview right away (no rebuild); renders re-cut the media themselves.
-    return _refit(ws(edit_id), {**result, "pauses": dec.pause_candidates(ws(edit_id))})
+    # Recorded for undo and applied to the live preview right away (no rebuild); renders re-cut the media themselves.
+    result = _record(edit_id, lambda w: dec.apply_keeps(w, body))
+    return {**result, "pauses": dec.pause_candidates(ws(edit_id))}
 
 
 # Cuts made from the live editor, with undo/redo: each change stores the keep list it replaced
@@ -460,7 +460,7 @@ def get_pauses(edit_id: str) -> list[dict[str, Any]]:
 
 @app.put("/edits/{edit_id}/pauses", dependencies=[Depends(authorized)])
 def put_pauses(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    return _refit(ws(edit_id), _decide(edit_id, lambda w: dec.apply_pauses(w, body)))
+    return _record(edit_id, lambda w: dec.apply_pauses(w, body))
 
 
 # ---------------------------------------------------------------- the built cut
