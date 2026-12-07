@@ -82,6 +82,13 @@ def on_finish(job: Job, w: Workspace, error: Exception | None) -> None:
             if visuals is not None:  # no screen recording: the build also refreshed the visuals
                 stage_done(st, "visuals", result=visuals)
                 bump(st, "visuals")
+        elif job.step == "refit":
+            # The refit applied the latest keep list to the edit list, transcript, camera layout and plan, so the cut
+            # and the camera layout follow the latest decisions (renders re-cut the media first; QA needs a rebuild).
+            for name in ("build", "visuals"):
+                rec = st["stages"].get(name) or {}
+                if rec.get("status") == "done" and "decisions" in (rec.get("revs") or {}):
+                    rec["revs"]["decisions"] = st["revs"].get("decisions", 0)
         elif job.step == "visuals":
             stage_done(st, "visuals", result=r)
             bump(st, "visuals")
