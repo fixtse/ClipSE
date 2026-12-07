@@ -119,6 +119,9 @@ services:
       - ${CLIPSE_EDITOR_MEDIA_DIR:-/media}:${CLIPSE_EDITOR_MEDIA_DIR:-/media}
       # Optional second recordings folder (for example $HOME/Videos); add it to CLIPSE_EDITOR_MEDIA_ROOTS too.
       - ${CLIPSE_EDITOR_MEDIA_DIR2:-./data/editor-media2}:${CLIPSE_EDITOR_MEDIA_DIR2:-/mnt/editor-media2}
+      # Voice isolation: HUSH's NVIDIA Maxine runtime and denoiser model (~/.local/share/hush on the host), read-only.
+      - ${CLIPSE_EDITOR_HUSH_DIR:-./data/hush}:/hush:ro
+      - ${CLIPSE_EDITOR_HUSH_MODELS:-./data/hush-models}:/hush-models:ro
     healthcheck:
       test:
         [

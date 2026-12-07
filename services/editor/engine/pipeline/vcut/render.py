@@ -47,6 +47,39 @@ def stretch(x: np.ndarray, sr: int, rate: float, n: int) -> np.ndarray:
     return np.concatenate([y, np.zeros((n - len(y), ch), np.float32)])
 
 
+def voice_master(project: Project) -> Path:
+    """The recording's audio for every cut: `work/master.wav`, or its voice-isolated copy (`work/master_voice.wav`,
+    NVIDIA Maxine via HUSH, see `denoise.py`) when the edit's `voice_isolation` setting (0-100, default 100) is on and
+    the engine is available. The clean copy is made once per master and strength."""
+    import json
+
+    master = project.work / "master.wav"
+    settings = (load_json(project.work / "decisions.json") if (project.work / "decisions.json").exists() else {}).get("settings") or {}
+    amount = float(settings.get("voice_isolation", 100))
+    if amount <= 0:
+        return master
+    from . import denoise
+
+    why = denoise.available()
+    if why:
+        print(f"[render] voice isolation skipped: {why}", flush=True)
+        return master
+    clean = project.work / "master_voice.wav"
+    stamp_file = project.work / "master_voice.json"
+    st = master.stat()
+    stamp = {"master": [st.st_size, st.st_mtime_ns], "intensity": amount}
+    if clean.exists() and stamp_file.exists() and json.loads(stamp_file.read_text()).get("stamp") == stamp:
+        return clean
+    t0 = time.time()
+    print(f"[render] isolating the voice (NVIDIA Maxine, strength {amount:.0f}%)…", flush=True)
+    tmp = clean.with_suffix(".part.wav")
+    info = denoise.isolate(master, tmp, amount / 100)
+    tmp.replace(clean)
+    stamp_file.write_text(json.dumps({"stamp": stamp, **info}))
+    print(f"[render] voice isolated in {time.time() - t0:.0f}s ({info['model']})", flush=True)
+    return clean
+
+
 def cut_audio(src_wav: Path, dst_wav: Path, edl: dict) -> None:
     ensure_writable(dst_wav)
     data, sr = audio.load(src_wav)
@@ -336,7 +369,7 @@ def render(project: Project, encoder: str = "auto", only: str | None = None, tal
     probe = load_json(project.work / "probe.json")
     t0 = time.time()
     print(f"[render] cutting audio ({len(edl['segments'])} segments)…", flush=True)
-    cut_audio(project.work / "master.wav", project.work / "cut_master.wav", edl)
+    cut_audio(voice_master(project), project.work / "cut_master.wav", edl)
 
     # Talking-head-only edits use the camera as the "screen" too; grade it the same way.
     same_camera = project.screen.resolve() == project.talking.resolve()
@@ -430,7 +463,7 @@ def make_source_proxy(project: Project) -> Path:
     full = project.work / "source_full.mp4"
     print(f"[render] source proxy: grading {probe['duration'] / 60:.0f} min of the recording at {SOURCE_PROXY_HEIGHT}p…",
           flush=True)
-    render_one(src, project.work / "master.wav", full, {**edl, "segments": segs, "out_frames": n}, info, "auto",
+    render_one(src, voice_master(project), full, {**edl, "segments": segs, "out_frames": n}, info, "auto",
                seek=seek, max_height=SOURCE_PROXY_HEIGHT, work=project.work, name="source", grade=True)
     dst = project.out / "proxy" / "source.mp4"
     ensure_writable(dst)
