@@ -15,6 +15,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from facedetect import biggest
 
 pdir = Path(sys.argv[1])
 FPS = 2
@@ -25,16 +26,15 @@ vid = pdir / "out/talking_cut.mp4"
 W, H = 640, 360
 p = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(vid), "-vf", f"fps={FPS},scale={W}:{H}",
                       "-f", "rawvideo", "-pix_fmt", "gray", "-"], stdout=subprocess.PIPE)
-casc = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
 xs = []
 while True:
     buf = p.stdout.read(W * H)
     if len(buf) < W * H:
         break
     g = np.frombuffer(buf, np.uint8).reshape(H, W)
-    f = casc.detectMultiScale(g, 1.1, 5, minSize=(50, 50))
-    if len(f):
-        x, y, w, h = max(f, key=lambda r: r[2] * r[3])
+    f = biggest(g, 50)
+    if f is not None:
+        x, y, w, h = f
         xs.append((x + w / 2) / W)
     else:
         xs.append(np.nan)

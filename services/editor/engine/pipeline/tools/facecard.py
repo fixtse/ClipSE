@@ -12,6 +12,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from facedetect import biggest
 
 MARGIN = 28
 CARD_Y, CARD_H = 0.07, 0.86
@@ -21,7 +22,6 @@ CHECKS = 12
 TOL = 0.04
 FLAG = 0.10
 W, H = 640, 360
-CASC = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
 
 
 def src(pdir: Path, name: str) -> Path:
@@ -40,8 +40,7 @@ def frame_at(p: Path, t: float, w: int = W, h: int = H, gray: bool = False) -> n
 
 
 def biggest_face(g: np.ndarray, min_px: int = 40):
-    f = CASC.detectMultiScale(g, 1.1, 5, minSize=(min_px, min_px))
-    return max(f, key=lambda r: r[2] * r[3]) if len(f) else None
+    return biggest(g, min_px)
 
 
 def window_edge(pdir: Path) -> float:
