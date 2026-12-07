@@ -191,6 +191,19 @@ def source_proxy(ctx: Context) -> dict[str, Any]:
 def refit(ctx: Context) -> dict[str, Any]:
     """Apply the keep list in seconds, without rendering: new edit list and cut transcript, the camera layout and the
     plan refitted to them. The live preview plays it from the source preview copy; renders re-cut the media first."""
+    again = ctx.ws.work / "refit_again"
+    again.unlink(missing_ok=True)
+    result = _refit_once(ctx)
+    # Changes made while this ran (refit_again) are applied before finishing, so the preview never misses one.
+    for _ in range(5):
+        if not again.exists():
+            break
+        again.unlink(missing_ok=True)
+        result = _refit_once(ctx)
+    return result
+
+
+def _refit_once(ctx: Context) -> dict[str, Any]:
     _apply_pause_style(ctx)
     ctx.progress(0.1, "Edit list")
     ctx.run(vcut(ctx, "edl", ctx.ws.id), "Edit list")

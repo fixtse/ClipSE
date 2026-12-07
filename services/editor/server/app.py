@@ -334,7 +334,8 @@ def _decide(edit_id: str, fn) -> dict[str, Any]:
 @app.put("/edits/{edit_id}/keeps", dependencies=[Depends(authorized)])
 def put_keeps(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
     result = _decide(edit_id, lambda w: dec.apply_keeps(w, body))
-    return {**result, "pauses": dec.pause_candidates(ws(edit_id))}
+    # Applied to the live preview right away (no rebuild); renders re-cut the media themselves.
+    return _refit(ws(edit_id), {**result, "pauses": dec.pause_candidates(ws(edit_id))})
 
 
 # Cuts made from the live editor, with undo/redo: each change stores the keep list it replaced
@@ -376,6 +377,11 @@ def _refit(w: Workspace, result: dict[str, Any]) -> dict[str, Any]:
     try:
         job = runner.submit(w, "refit", {})
     except RuntimeError:
+        active = runner.active(w.id)
+        if active and active.step == "refit":
+            # A refit is running: it picks this change up when it finishes (see steps.refit).
+            (w.work / "refit_again").touch()
+            return {**result, "job": active.view(), "state": {**result.get("state", {}), "pending": True}}
         return result
     return {**result, "job": job.view(), "state": {**result.get("state", {}), "pending": True}}
 
@@ -447,7 +453,7 @@ def get_pauses(edit_id: str) -> list[dict[str, Any]]:
 
 @app.put("/edits/{edit_id}/pauses", dependencies=[Depends(authorized)])
 def put_pauses(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    return _decide(edit_id, lambda w: dec.apply_pauses(w, body))
+    return _refit(ws(edit_id), _decide(edit_id, lambda w: dec.apply_pauses(w, body)))
 
 
 # ---------------------------------------------------------------- the built cut
@@ -542,6 +548,8 @@ def put_qa_verdict(edit_id: str, index: int, body: dict[str, Any]) -> dict[str, 
     else:
         verdicts.pop(key, None)
     atomic_write(w.out / "qa_verdicts.json", json.dumps(verdicts, indent=2) + "\n")
+    if verdict in ("remove", "shorten"):
+        result = _refit(w, result)
     # "Fine" is remembered by recorded words, so the same spot is not asked again after the next build.
     spot = next((x for x in _qa_spots(w) if x["index"] == index), None)
     if spot:
