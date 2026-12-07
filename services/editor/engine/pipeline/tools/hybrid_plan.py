@@ -5,8 +5,10 @@ Usage: uv run --project pipeline python pipeline/tools/hybrid_plan.py <project> 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -126,6 +128,67 @@ rem_frames = [F for F, fr in enumerate(frames) if fr[0] != "plain"]
 # drawing the camera too), and `hybrid_render.py` lays them over the camera it moves itself. Chapter cards stay whole.
 overlay = ([[k, frames[F][1], seg_of[frames[F][1]]] for k, F in enumerate(rem_frames) if frames[F][0] == "fancy"]
            if TALK else [])
+
+
+# ---- what each overlay frame shows, so `hybrid_render.py` can reuse frames whose graphics did not change
+def _files(value, acc):
+    """Media files a graphic draws (images, clips): their size and time join its signature."""
+    if isinstance(value, dict):
+        for v in value.values():
+            _files(v, acc)
+    elif isinstance(value, list):
+        for v in value:
+            _files(v, acc)
+    elif isinstance(value, str) and value.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".svg", ".mp4", ".mov", ".webm")):
+        for cand in (Path(value), OUT.parent / value, OUT.parent.parent / value):
+            if cand.is_file():
+                st = cand.stat()
+                acc.append(f"{value}:{st.st_size}:{st.st_mtime_ns}")
+                break
+        else:
+            acc.append(value)
+
+
+def _anchors(value, start: int, acc):
+    """Inner anchors (list items, steps) as frames from the graphic's start: they move when the cut changes."""
+    if isinstance(value, dict):
+        if "w" in value and isinstance(value.get("w"), int):
+            acc.append(jsround(tref(value) * fps) - start)
+        for v in value.values():
+            _anchors(v, start, acc)
+    elif isinstance(value, list):
+        for v in value:
+            _anchors(v, start, acc)
+
+
+def _desc(raw: dict, f0: float, f1: float, extra=()) -> tuple[int, int, str]:
+    start, end = jsround(f0 * fps), jsround(f1 * fps)
+    inner: list[int] = []
+    _anchors({k: v for k, v in raw.items() if k not in ("from", "to", "sfx")}, start, inner)
+    files: list[str] = []
+    _files(raw, files)
+    body = json.dumps({k: v for k, v in raw.items() if k not in ("from", "to", "sfx")}, sort_keys=True)
+    return start, end, hashlib.sha1(f"{body}|{inner}|{files}|{end - start}|{list(extra)}".encode()).hexdigest()
+
+
+# Everything on the graphics layer, with its frame range on the cut timeline (generous: entry/exit animations).
+_shown: list[tuple[int, int, int, str]] = []
+for raw, it in zip(plan.get("items", []), items):
+    s0, s1, h = _desc(raw, it["from"], it["to"])
+    _shown.append((s0 - jsround(0.6 * fps), s1 + jsround(1.6 * fps), s0, h))
+for b in layout.get("brolls", []):
+    # Side and corner b-roll draw the camera too: those frames belong to this exact cut.
+    cam = [] if b.get("style") == "cover" else [os.stat(OUT / "talking_cut.mp4").st_mtime_ns if (OUT / "talking_cut.mp4").exists() else 0]
+    s0, s1, h = _desc(b, b["from"], b["to"], cam)
+    _shown.append((s0 - jsround(0.6 * fps), s1 + jsround(1.6 * fps), s0, h))
+if not plan.get("chapterSeconds", 2):
+    for c in plan.get("chapters", []):
+        s0, s1, h = _desc(c, tref(c["at"]), tref(c["at"]) + 3.6)
+        _shown.append((s0 - jsround(0.6 * fps), s1 + jsround(1.6 * fps), s0, h))
+for o in overlay:
+    cut = o[1]
+    on = sorted((h, cut - s0) for lo, hi, s0, h in _shown if lo <= cut < hi)
+    o.append(hashlib.sha1(json.dumps(on).encode()).hexdigest())
 
 n_plain = sum(r["final1"] - r["final0"] for r in runs if r["kind"] == "ffmpeg")
 res = {

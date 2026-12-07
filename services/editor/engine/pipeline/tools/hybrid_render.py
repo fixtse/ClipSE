@@ -407,6 +407,34 @@ def fingerprint(root: Path, P: Path, H_: Path, motion: str, props: str) -> str:
     return h.hexdigest()
 
 
+def graphics_key(root: Path, P: Path, motion: str, scale: str) -> str:
+    """What every overlay frame shares: the graphics code, the theme, the scale and the plan's global settings.
+    With each frame's own signature (from `hybrid_plan.py`) it names a cached overlay frame."""
+    h = hashlib.sha256(f"{scale}\n".encode())
+    h.update(json.dumps(sorted((k, v) for k, v in os.environ.items() if k.startswith("REMOTION_"))).encode())
+    for f in sorted((root / "remotion/src").rglob("*.ts*")):
+        h.update(f.read_bytes())
+    m = json.loads((P / motion).read_text()) if (P / motion).exists() else {}
+    h.update(json.dumps({k: v for k, v in m.items() if k not in ("items", "chapters")}, sort_keys=True).encode())
+    h.update(json.dumps([c.get("title") for c in m.get("chapters", [])]).encode())
+    lay = json.loads((P / "layout.json").read_text()) if (P / "layout.json").exists() else {}
+    h.update(json.dumps({k: v for k, v in lay.items() if k not in ("brolls", "full")}, sort_keys=True).encode())
+    return h.hexdigest()[:16]
+
+
+def missing_ranges(flags: list[bool], gap: int = 48) -> list[tuple[int, int]]:
+    """[a, b) stretches of missing frames, joining ones less than `gap` apart (each stretch starts a render)."""
+    out: list[list[int]] = []
+    for i, miss in enumerate(flags):
+        if not miss:
+            continue
+        if out and i - out[-1][1] <= gap:
+            out[-1][1] = i + 1
+        else:
+            out.append([i, i + 1])
+    return [(a, b) for a, b in out]
+
+
 def main() -> None:
     global W, H, S, ENC, SRC
     hw.keep_awake()
@@ -491,15 +519,45 @@ def main() -> None:
                 cams = camera_params(root, P, H_, a.motion, [[o[1], o[2]] for o in todo])
                 # Graphics in chunks, each composited (in parallel) as soon as it is drawn.
                 ov_idx = [o[0] for o in overlay]
+                # Overlay frames whose graphics did not change are reused from earlier renders (any cut or plan).
+                store = P / "hybrid_cache" / f"{'draft' if a.draft else 'hd' if a.hd else 'master'}-{graphics_key(root, P, a.motion, scale)}"
+                store.mkdir(parents=True, exist_ok=True)
+                ov.mkdir(exist_ok=True)
+                sig = {o[0]: o[3] for o in overlay if len(o) > 3}
+                reused = 0
+                for k, h in sig.items():
+                    dst, src_png = ov / f"{k:06d}.png", store / f"{h}.png"
+                    if not done(k) and not dst.exists() and src_png.exists():
+                        os.link(src_png, dst)
+                        reused += 1
+                if reused:
+                    print(f"[hybrid] reused {reused} unchanged graphics frames from earlier renders", flush=True)
+                # Keep the cache small: other graphics versions go, and frames unused for 3 days.
+                for old in store.parent.glob(f"{store.name.split('-')[0]}-*"):
+                    if old != store:
+                        shutil.rmtree(old, ignore_errors=True)
+                live = {f"{h}.png" for h in sig.values()}
+                for f in store.iterdir():
+                    if f.name in live:
+                        os.utime(f)
+                    elif time.time() - f.stat().st_mtime > 3 * 86400:
+                        f.unlink(missing_ok=True)
                 for c0 in range(0, len(ov_idx), a.chunk):
                     part_idx = ov_idx[c0:c0 + a.chunk]
                     if all(done(k) for k in part_idx):
                         continue
                     sub = {**p2, "subset": "overlay"}
-                    # Render just this chunk: FinalSubset numbers the overlay frames 0..n-1.
-                    render_remotion(root, ov, ov_idx, json.dumps(sub), conc, a.chunk, scale, jpeg_q, fmt="png",
-                                    base=len(full_idx), total=nrem, done=lambda k: done(k) or (ov / f"{k:06d}.png").exists(),
-                                    only=(c0, c0 + len(part_idx)))
+                    # Render only the missing stretches of this chunk: FinalSubset numbers the overlay frames 0..n-1.
+                    need = [not done(k) and not (ov / f"{k:06d}.png").exists() for k in part_idx]
+                    for r0, r1 in missing_ranges(need):
+                        render_remotion(root, ov, ov_idx, json.dumps(sub), conc, a.chunk, scale, jpeg_q, fmt="png",
+                                        base=len(full_idx), total=nrem,
+                                        done=lambda k: done(k) or (ov / f"{k:06d}.png").exists(),
+                                        only=(c0 + r0, c0 + r1))
+                    for k in part_idx:
+                        png = ov / f"{k:06d}.png"
+                        if k in sig and png.exists() and not (store / f"{sig[k]}.png").exists():
+                            os.link(png, store / f"{sig[k]}.png")
                     cam_of = {o[0]: c for o, c in zip(todo, cams)}
                     jobs, cur = [], []
                     for o in overlay[c0:c0 + a.chunk]:

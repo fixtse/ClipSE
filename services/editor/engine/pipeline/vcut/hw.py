@@ -143,7 +143,7 @@ def detect(full: bool = True) -> dict:
         "asr": asr,
         "align_device": torch_dev,
         "recovery": "mlx" if mlx else "whisper",
-        "remotion": {"concurrency": tabs, "draft_concurrency": min(6, tabs)},
+        "remotion": {"concurrency": tabs, "draft_concurrency": tabs},
         "notes": notes,
     }
 
