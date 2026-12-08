@@ -349,7 +349,7 @@ def put_keeps(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
 # (`work/cut_history.json`), so an undo restores exactly the previous cut, across reloads too.
 def _keep_snapshot(w: Workspace) -> dict[str, Any]:
     v = dec.view(w)
-    return {"keeps": v["keeps"], "speeds": v["speeds"], "moves": v["moves"], "gapKinds": v["gapKinds"]}
+    return {"keeps": v["keeps"], "speeds": v["speeds"], "moves": v["moves"], "gapKinds": v["gapKinds"], "holds": v.get("holds") or {}}
 
 
 def _cut_history(w: Workspace) -> dict[str, list]:
@@ -365,10 +365,11 @@ def _cut_state(w: Workspace, h: dict[str, list] | None = None) -> dict[str, Any]
     kept = {i for k in now["keeps"] for i in range(k["from"], k["to"] + 1)}
     was = {i for k in built.get("keeps") or [] for i in range(k["from"], k["to"] + 1)}
     removed = sorted(was - kept) if built else []
-    pending = bool(built) and (built.get("keeps") != now["keeps"] or (built.get("gapKinds") or {}) != (now["gapKinds"] or {}))
+    pending = bool(built) and (built.get("keeps") != now["keeps"] or (built.get("gapKinds") or {}) != (now["gapKinds"] or {})
+                               or (built.get("holds") or {}) != (now["holds"] or {}))
     bg = built.get("gapKinds") or {}
     changed = {k: v for k, v in (now["gapKinds"] or {}).items() if bg.get(k) != v} if built else {}
-    return {"undo": len(h["undo"]), "redo": len(h["redo"]), "removed": removed, "gapKinds": now["gapKinds"],
+    return {"undo": len(h["undo"]), "redo": len(h["redo"]), "removed": removed, "gapKinds": now["gapKinds"], "holds": now["holds"],
             "changedGaps": changed, "pending": pending, "instant": _instant(w), "mediaCurrent": media_current(w)}
 
 
@@ -422,7 +423,10 @@ def put_remove_words(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
 def put_live_pause(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
     """Set how long the silence after a word is (`kind`: comma 0.15 s, flow 0.35 s, mid natural, keep as recorded)."""
     after, kind = int(body.get("after", -1)), str(body.get("kind") or "")
-    result = _record(edit_id, lambda w: dec.apply_pauses(w, {"labels": [{"after": after, "kind": kind}]}))
+    row: dict[str, Any] = {"after": after, "kind": kind}
+    if "hold" in body:  # extra seconds after the line for a graphic to be seen (0 removes it)
+        row["hold"] = body["hold"]
+    result = _record(edit_id, lambda w: dec.apply_pauses(w, {"labels": [row]}))
     if not result.get("labelled"):
         raise EditError("That pause is not in the cut", 400)
     return result
@@ -443,7 +447,7 @@ def step_cut_history(edit_id: str, direction: str) -> dict[str, Any]:
 
     def restore(ws_: Workspace) -> dict[str, Any]:
         r = dec.apply_keeps(ws_, {k: target[k] for k in ("keeps", "speeds", "moves")})
-        dec.restore_gap_kinds(ws_, target.get("gapKinds") or {})
+        dec.restore_gap_kinds(ws_, target.get("gapKinds") or {}, target.get("holds") or {})
         return r
 
     result = _decide(edit_id, restore)

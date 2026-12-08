@@ -549,6 +549,10 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
     """Write `out/motion.json` + `out/layout.json` for `plan`. Returns `{"warnings": [...], "items": n, ...}`."""
     project_dir = Path(project_dir)
     p = Plan(project_dir)
+    try:
+        holds = (json.loads((Path(project_dir) / "work/decisions.json").read_text()).get("holds") or {})
+    except (OSError, ValueError):
+        holds = {}
     anchors = Anchors(p)
     warnings: list[str] = []
     ctx = {"images": images or {}, "members": plan.get("members") or []}
@@ -633,6 +637,11 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         if not item.get("sfx") and auto_sfx:
             sfx = _auto_sfx(p, kind, a, b, fields, library)
         span = p.span(a, b)
+        # A hold after the graphic's last word (extra seconds for it to be seen): keep it on screen through the hold.
+        if str(b) in holds and anchors.pos[b] + 1 < len(p.order):
+            gap = p.T(p.order[anchors.pos[b] + 1]) - p.E(b)
+            if gap > 0.4:
+                span["to"] = p.W(b, round(max(0.22, gap - 0.2), 3), end=True)
         if kind == "subscribe" and p.E(b) - p.T(a) < MIN_SUBSCRIBE_S:
             span["to"] = p.W(a, MIN_SUBSCRIBE_S)
         p.add_item(id=iid, type=kind, **span, **fields, **extra, **({"sfx": sfx} if sfx else {}),

@@ -60,3 +60,22 @@ def test_speeds_and_moves_are_validated(project):
     assert d["moves"] == [{"words": [13, 20], "before": 8}]
     with pytest.raises(EditError, match="own keep range"):
         dec.apply_keeps(ws, {"keeps": [[0, 20]], "moves": [{"words": [13, 16], "before": 8}]})
+
+
+def test_holds_give_a_line_extra_seconds_and_follow_the_keep_list(project):
+    settings, Workspace = load(project)
+    from server import decisions as dec
+    ws = Workspace(settings, "demo")
+    write_prepared(ws.dir, make_words())
+    dec.apply_keeps(ws, {"keeps": [{"from": 0, "to": 2}, {"from": 8, "to": len(TEXT) - 1}]})
+    dec.apply_pauses(ws, {"labels": [{"after": 2, "hold": 1.5}, {"after": 9, "kind": "flow", "hold": 99}, {"after": 5, "hold": 2}]})
+    d = ws.json("work/decisions.json")
+    assert d["holds"] == {"2": 1.5, "9": 6.0}  # clamped to 6 s; word 5 is cut
+    assert d["gap_kinds"] == {"9": "flow"}
+    assert dec.view(ws)["holds"] == {"2": 1.5, "9": 6.0}
+    dec.apply_pauses(ws, {"labels": [{"after": 2, "hold": 0}]})
+    assert ws.json("work/decisions.json")["holds"] == {"9": 6.0}
+    dec.restore_gap_kinds(ws, {}, {"2": 1.0})
+    assert ws.json("work/decisions.json")["holds"] == {"2": 1.0}
+    dec.apply_keeps(ws, {"keeps": [{"from": 8, "to": len(TEXT) - 1}]})
+    assert ws.json("work/decisions.json")["holds"] == {}

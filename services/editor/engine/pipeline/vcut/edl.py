@@ -182,6 +182,67 @@ def _sound_start(env: Envelope, t1: float, limit: float) -> float:
     return env.t(first) if first < b else t1
 
 
+MAX_HOLD = 6.0       # longest extra hold after a line (s)
+
+
+def _quiet_start(words: list[dict], env: Envelope, near: float, dur: float) -> float | None:
+    """Start of a stretch of real room silence `dur` long in the recording (between two words, nobody speaking),
+    as close to `near` as possible: what a hold plays when the pause after the line is too short."""
+    best = None
+    for w, n in zip(words, words[1:]):
+        t0, t1 = w["end"] + 0.25, n["start"] - 0.2
+        if t1 - t0 < dur:
+            continue
+        start = min(max(t0, near), t1 - dur) if t0 <= near <= t1 else t0
+        a, b = env.i(start), env.i(start + dur)
+        if b <= a or float(np.max(env.db[a:b])) >= env.thr:
+            continue
+        dist = abs(start - near)
+        if best is None or dist < best[0]:
+            best = (dist, start)
+    return best[1] if best else None
+
+
+def _apply_holds(segments: list, holds: dict[int, float], words: list[dict], joins: list[dict], pauses: "Pauses",
+                 env: Envelope, fps: Fraction) -> list:
+    """Hold the picture and room sound for a few extra seconds after a line (`holds`: word -> seconds), so a graphic
+    has time to be seen. The silence the cut trimmed right after the line comes back first (seamless); what is still
+    missing is real silence from nearby in the recording (the speaker quiet on camera)."""
+    def to_f(t: float) -> int:
+        return int(round(t * fps))
+
+    def ft(f: int) -> float:
+        return float(f / fps)
+
+    segs = [list(x) for x in segments]
+    for a, secs in sorted(holds.items()):
+        need = to_f(secs)
+        end_t = words[a]["end"]
+        k = next((i for i, (s, e, r) in enumerate(segs) if r == 1 and ft(s) <= end_t <= ft(e) + 0.05), None)
+        if k is None or need <= 0:
+            continue
+        s, e, _ = segs[k]
+        if ft(e) > end_t + 0.3 and a + 1 < len(words):
+            # The segment runs on into the next word (pause kept as recorded): split it inside the pause.
+            p = pauses.after(a)
+            x = max(s + 1, min(e - 1, to_f((p[0] if p else end_t) + TAIL_MIN)))
+            segs[k:k + 1] = [[s, x, 1], [x, e, 1]]
+            e = x
+        j = next((j for j in joins if j.get("after_word") == a and not j.get("cut_words") and j["src_frames"][0] == e), None)
+        if j:
+            take = min(need, j["src_frames"][1] - e)
+            if take > 0:
+                segs[k][1] = e + take
+                e += take
+                need -= take
+        if need > 0:
+            start = _quiet_start(words, env, end_t, ft(need))
+            if start is not None:
+                f0 = to_f(start)
+                segs.insert(k + 1, [f0, f0 + need, 1])
+    return [tuple(x) for x in segs]
+
+
 def build_edl(project: Project) -> dict:
     probe = load_json(project.work / "probe.json")
     words = load_words(project)
@@ -352,6 +413,16 @@ def build_edl(project: Project) -> dict:
         segments.append([cursor, total_frames])
     segments = _apply_moves(segments, decisions.get("moves", []), words, fps)
     segments = _apply_speeds(segments, decisions.get("speeds", []), words, fps)
+    kept_set = set(kept)
+    holds = {}
+    for k_, v_ in (decisions.get("holds") or {}).items():
+        try:
+            if int(k_) in kept_set and 0 < float(v_) <= MAX_HOLD:
+                holds[int(k_)] = float(v_)
+        except (TypeError, ValueError):
+            continue
+    if holds:
+        segments = _apply_holds(segments, holds, words, joins, pauses, env, fps)
 
     out_frames, seg_objs = 0, []
     ends_at = {j["src_frames"][0]: j for j in joins}

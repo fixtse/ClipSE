@@ -217,7 +217,7 @@ def _refit_once(ctx: Context) -> dict[str, Any]:
             atomic_write(ctx.ws.out / "layout.json", json.dumps(layout, indent=2) + "\n")
     ctx.run(vcut(ctx, "transcript", ctx.ws.id), "Cut transcript", ok_codes=(0, 1))
     v = dec_view(ctx.ws)
-    atomic_write(ctx.ws.work / "built_keeps.json", json.dumps({"keeps": v["keeps"], "gapKinds": v["gapKinds"]}))
+    atomic_write(ctx.ws.work / "built_keeps.json", json.dumps({"keeps": v["keeps"], "gapKinds": v["gapKinds"], "holds": v.get("holds") or {}}))
     warnings: list[str] = []
     plan = ctx.ws.json("plan.json")
     if isinstance(plan, dict) and plan:
@@ -236,7 +236,7 @@ def build(ctx: Context) -> dict[str, Any]:
     _apply_pause_style(ctx)
     # What this build cuts, recorded once it succeeds, so the live editor can show which changes are not built yet.
     _v = dec_view(ctx.ws)
-    built_keeps = json.dumps({"keeps": _v["keeps"], "gapKinds": _v["gapKinds"]})
+    built_keeps = json.dumps({"keeps": _v["keeps"], "gapKinds": _v["gapKinds"], "holds": _v.get("holds") or {}})
     ctx.progress(0.03, "Building the edit list")
     ctx.run(vcut(ctx, "edl", ctx.ws.id), "Edit list")
     ctx.progress(0.1, "Cutting camera and screen")

@@ -28,6 +28,9 @@ def _decisions(ws: Workspace) -> dict:
     return d
 
 
+MAX_HOLD = 6.0  # longest extra hold after a line (s); the edit list clamps to the same
+
+
 def _save(ws: Workspace, d: dict) -> None:
     atomic_write(ws.work / "decisions.json", json.dumps(d, indent=2, ensure_ascii=False))
 
@@ -93,6 +96,7 @@ def apply_keeps(ws: Workspace, body: dict) -> dict:
     d["settings"] = {**d.get("settings", {}), **settings}
     # Pause labels for words that are no longer kept would only confuse the next pass.
     d["gap_kinds"] = {k: v for k, v in (d.get("gap_kinds") or {}).items() if int(k) in kept}
+    d["holds"] = {k: v for k, v in (d.get("holds") or {}).items() if int(k) in kept}
     _save(ws, d)
     atomic_write(ws.dir / "keeps.txt", "".join(f"{a} {b} # {note}\n" for a, b, note in keeps))
     return {"keeps": len(keeps), "keptWords": len(kept), "words": n}
@@ -149,15 +153,17 @@ def pause_candidates(ws: Workspace) -> list[dict]:
                 "before": " ".join(words[k]["w"] for k in kept[max(0, i - 11): i + 1]),
                 "next": " ".join(words[k]["w"] for k in kept[i + 1: i + 12]),
                 "label": gk.get(str(a)),
+                "hold": (d.get("holds") or {}).get(str(a)),
             })
     return out
 
 
-def restore_gap_kinds(ws: Workspace, gk: dict) -> None:
-    """Set the pause labels back to an earlier state (live-editor undo/redo)."""
+def restore_gap_kinds(ws: Workspace, gk: dict, holds: dict | None = None) -> None:
+    """Set the pause labels (and holds) back to an earlier state (live-editor undo/redo)."""
     _, kept, d = _kept(ws)
     kept_set = set(kept)
     d["gap_kinds"] = {str(k): v for k, v in (gk or {}).items() if int(k) in kept_set and v in PAUSE_KINDS}
+    d["holds"] = {str(k): float(v) for k, v in (holds or {}).items() if int(k) in kept_set and 0 < float(v) <= MAX_HOLD}
     _save(ws, d)
     atomic_write(ws.dir / "pauses.txt", "".join(f"{k} {v}\n" for k, v in sorted(d["gap_kinds"].items(), key=lambda x: int(x[0]))))
 
@@ -167,14 +173,27 @@ def apply_pauses(ws: Workspace, body: dict) -> dict:
     kept_set = set(kept)
     gk = d.setdefault("gap_kinds", {})
     counts: dict[str, int] = {}
+    holds = d.setdefault("holds", {})
     for row in body.get("labels") or []:
         idx, kind = int(row.get("after", -1)), str(row.get("kind", ""))
-        if kind not in PAUSE_KINDS:
+        if kind and kind not in PAUSE_KINDS:
             raise EditError(f"Unknown pause kind '{kind}'", 400)
         if idx not in kept_set:
             continue
-        gk[str(idx)] = kind
-        counts[kind] = counts.get(kind, 0) + 1
+        if kind:
+            gk[str(idx)] = kind
+            counts[kind] = counts.get(kind, 0) + 1
+        if "hold" in row:
+            # Extra seconds after the line so a graphic can be seen (0 removes the hold).
+            try:
+                secs = round(min(MAX_HOLD, max(0.0, float(row["hold"]))), 2)
+            except (TypeError, ValueError):
+                raise EditError("hold: seconds expected", 400) from None
+            if secs > 0:
+                holds[str(idx)] = secs
+            else:
+                holds.pop(str(idx), None)
+            counts["hold"] = counts.get("hold", 0) + 1
     _save(ws, d)
     atomic_write(ws.dir / "pauses.txt", "".join(f"{k} {v}\n" for k, v in sorted(gk.items(), key=lambda x: int(x[0]))))
     return {"labelled": counts}
@@ -201,6 +220,7 @@ def view(ws: Workspace) -> dict:
         "speeds": d.get("speeds", []),
         "moves": d.get("moves", []),
         "gapKinds": d.get("gap_kinds", {}),
+        "holds": d.get("holds", {}),
         "settings": d.get("settings", {}),
         "text": " ".join(text),
     }
