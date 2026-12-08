@@ -659,7 +659,7 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
         if w == first or p.T(w) < 3:
             warnings.append(f"chapter '{title}' is at the very start; the intro needs no card, skipped")
             continue
-        chapters.append({"w": w, "title": title[:48], **({"sub": str(c["sub"])[:60]} if c.get("sub") else {})})
+        chapters.append({"w": w, "title": title[:90], **({"sub": str(c["sub"])[:60]} if c.get("sub") else {})})
     chapters.sort(key=lambda c: anchors.pos[c["w"]])
     deduped = []
     for c in chapters:
