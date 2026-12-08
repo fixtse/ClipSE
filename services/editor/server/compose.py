@@ -424,7 +424,7 @@ def visuals_layout(project_dir: Path, mode: str) -> dict:
     return layout
 
 
-BROLL_STYLES = ("cover", "inset", "side")
+BROLL_STYLES = ("cover", "inset", "side", "phone")
 MAX_BROLLS = 60
 MIN_BROLL_PIECE_S = 1.2
 

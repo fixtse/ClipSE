@@ -228,6 +228,8 @@ BROLL_STYLES = {
              "matters: reactions, explanations while showing something)",
     "side": "b-roll in a large panel with the talking head beside it (comparisons, vertical or detailed footage, "
             "showing and talking at once on a steady take)",
+    "phone": "portrait b-roll (phone footage or a recording of a phone's screen) inside a phone frame with the "
+             "talking head in a large card beside it (apps, phone demos, any vertical clip)",
 }
 
 

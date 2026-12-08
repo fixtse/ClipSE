@@ -11,13 +11,15 @@ import { CANVAS_BG } from "./theme";
  *  - `cover`: the clip fills the frame (hides jump cuts underneath).
  *  - `inset`: the clip fills the frame and the talking head shrinks into a corner card.
  *  - `side`: the clip in a large panel with the talking head beside it.
+ *  - `phone`: a portrait clip (phone footage or a phone screen recording) inside a phone frame on the left, the
+ *    talking head in a large card on the right.
  * Pieces are pre-cut to their exact length by `tools/broll_prep.py`, so each plays from its first frame.
  */
 export type BrollSegment = {
   from: number;
   to: number;
   src: string;
-  style?: "cover" | "inset" | "side";
+  style?: "cover" | "inset" | "side" | "phone";
   group?: string;
   first?: boolean;
   last?: boolean;
@@ -98,6 +100,32 @@ export const BrollLayer: React.FC<{
       style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: `${faceX * 100}% 30%` }}
     />
   );
+
+  if (style === "phone") {
+    // A phone (no notch) holding the clip, sized to the narrowest clip shape of the group; the talking head beside it.
+    const groupAspect = Math.min(0.75, Math.max(0.4, Math.min(...group.map((b) => b.aspect ?? 9 / 16))));
+    const pad = Math.round(height * 0.07);
+    const phH = height - pad * 2;
+    const phW = Math.round(phH * groupAspect);
+    const bz = Math.max(8, Math.round(phH / 70));
+    const r = Math.round(phW * 0.13);
+    const phX = Math.round(width * 0.08);
+    const cardX = phX + phW + bz + pad;
+    const cardW = width - cardX - Math.round(width * 0.06);
+    const cardH = Math.min(phH, Math.round(cardW * 0.9));
+    const slide = interpolate(presence, [0, 1], [60, 0]);
+    return (
+      <AbsoluteFill style={{ background: CANVAS_BG, opacity: presence }}>
+        <div style={{ position: "absolute", left: phX - bz - slide, top: pad - bz, width: phW + 2 * bz, height: phH + 2 * bz, borderRadius: r + bz, background: "#08080a", boxShadow: "0 0 0 2px rgba(70,74,86,1), 0 28px 70px rgba(0,0,0,0.75)" }} />
+        <div style={{ position: "absolute", left: phX - slide, top: pad, width: phW, height: phH, borderRadius: r, overflow: "hidden" }}>
+          <AbsoluteFill>{clips(phW / phH)}</AbsoluteFill>
+        </div>
+        <div style={{ position: "absolute", left: cardX + slide, top: Math.round((height - cardH) / 2), width: cardW, height: cardH }}>
+          <GlowFrame radius={28} intensity={presence}>{face}</GlowFrame>
+        </div>
+      </AbsoluteFill>
+    );
+  }
 
   if (style === "side") {
     // The clip panel takes the clip's own shape (up to 63% of the width), the talking head gets the rest.
