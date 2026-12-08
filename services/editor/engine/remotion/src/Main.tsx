@@ -7,6 +7,7 @@ import {
   Img,
   interpolate,
   OffthreadVideo,
+  getRemotionEnvironment,
   Sequence,
   spring,
   useCurrentFrame,
@@ -291,14 +292,19 @@ const SourceCut: React.FC<{ src: string; edl: Edl; muted: boolean; style: React.
       const n = sg.n_out ?? sg.src_end - sg.src_start;
       return n > 0 ? (
         <Sequence key={`${sg.out_start}-${sg.src_start}`} from={sg.out_start} durationInFrames={n} premountFor={20}>
-          <Video
-            src={src}
-            trimBefore={sg.src_start}
-            muted={muted}
-            playbackRate={sg.rate ?? 1}
-            pauseWhenBuffering={false}
-            style={{ position: "absolute", inset: 0, ...style }}
-          />
+          {getRemotionEnvironment().isRendering ? (
+            // Rendering: frame-exact decoding (the browser's <video> can show a stale frame after a seek).
+            <OffthreadVideo src={src} trimBefore={sg.src_start} muted={muted} playbackRate={sg.rate ?? 1} style={{ position: "absolute", inset: 0, ...style }} />
+          ) : (
+            <Video
+              src={src}
+              trimBefore={sg.src_start}
+              muted={muted}
+              playbackRate={sg.rate ?? 1}
+              pauseWhenBuffering={false}
+              style={{ position: "absolute", inset: 0, ...style }}
+            />
+          )}
         </Sequence>
       ) : null;
     })}
