@@ -158,6 +158,17 @@ def _mark_media(ctx: Context) -> None:
     atomic_write(ctx.ws.work / "media_edl.txt", _edl_stamp(ctx))
 
 
+def instant(ws) -> bool:
+    """Cut changes can be previewed without rendering: the preview copies of every recording exist."""
+    proxy = ws.out / "proxy"
+    if not (proxy / "source.mp4").exists():
+        return False
+    if not has_screen(ws.load()):
+        return True
+    # Phone-recording layouts draw the screen cut file directly; those still need a rebuild to show cut changes.
+    return (proxy / "screen_source.mp4").exists() and not (ws.json("out/layout.json") or {}).get("phoneRec")
+
+
 def media_current(ws) -> bool:
     """The rendered cut (`out/talking_cut.mp4` and its proxy) matches the edit list. The live editor refits the edit
     list without rendering, so drafts and exports re-cut the media first when it does not."""
@@ -178,15 +189,14 @@ def _ensure_cut_media(ctx: Context) -> None:
 
 
 def source_proxy(ctx: Context) -> dict[str, Any]:
-    """The small graded copy of the whole recording the live preview plays any cut from (`out/proxy/source.mp4`)."""
+    """Small copies of the whole recordings the live preview plays any cut from: the graded camera
+    (`out/proxy/source.mp4`) and, with a screen recording, the screen (`out/proxy/screen_source.mp4`)."""
     require(ctx, "out/edl.json", "Build the cut first")
-    if has_screen(state(ctx)):
-        raise StepFailed("Instant cut previews need a talking-head-only edit")
     _color_env(ctx)
     ctx.progress(0.02, "Making the preview copy of the recording")
     ctx.run(vcut(ctx, "source-proxy", ctx.ws.id), "Source preview copy", on_line=_chunk_progress(0.02, 0.95))
-    f = ctx.ws.out / "proxy" / "source.mp4"
-    return {"file": "out/proxy/source.mp4", "sizeMB": round(f.stat().st_size / 1e6, 1) if f.exists() else 0}
+    files = [f for f in (ctx.ws.out / "proxy" / "source.mp4", ctx.ws.out / "proxy" / "screen_source.mp4") if f.exists()]
+    return {"file": "out/proxy/source.mp4", "sizeMB": round(sum(f.stat().st_size for f in files) / 1e6, 1)}
 
 
 def refit(ctx: Context) -> dict[str, Any]:
@@ -526,10 +536,11 @@ def clip(ctx: Context) -> dict[str, Any]:
         raise EditError("Pick a section of up to 3 minutes", 400)
     edl = ctx.ws.json("out/edl.json") or {}
     fps = float(edl.get("fps_float") or 30)
-    source = ctx.ws.out / "proxy" / "source.mp4"
     media: dict[str, str] = {}
-    if source.exists() and not has_screen(state(ctx)):
+    if instant(ctx.ws):
         media = {"source": f"/public/{ctx.ws.id}/out/proxy/source.mp4"}
+        if has_screen(state(ctx)):
+            media["screenSource"] = f"/public/{ctx.ws.id}/out/proxy/screen_source.mp4"
     else:
         _ensure_cut_media(ctx)
     _render_env(ctx)

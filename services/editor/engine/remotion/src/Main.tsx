@@ -155,9 +155,9 @@ export type MainProps = {
   /**
    * Preview-only local media. `source`: the whole recording (`out/proxy/source.mp4`, on the edit list's source
    * timeline); when set, the talking head is cut from it here, segment by segment, so a changed edit list plays
-   * without rendering the cut.
+   * without rendering the cut. `screenSource`: the same for the screen recording (`out/proxy/screen_source.mp4`).
    */
-  media?: { talking?: string; screen?: string; source?: string };
+  media?: { talking?: string; screen?: string; source?: string; screenSource?: string };
   scenesOnly?: boolean;
   resolveLayer?: "picture" | "graphics" | "dialogue" | "music" | "effects";
 };
@@ -362,11 +362,14 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
     !layout.phoneRec && !win && layout.full.some((r) => r.from <= 0.05 && r.to >= edl.out_s - 0.05);
   // In the live preview of a talking-head edit, cut the camera from the whole recording (see SourceCut).
   const talkingVideo = (muted: boolean, style: React.CSSProperties) =>
-    media?.source && talkingOnly ? (
+    media?.source && (talkingOnly || media.screenSource) ? (
       <SourceCut src={media.source} edl={edl} muted={muted} style={style} />
     ) : (
       <OffthreadVideo src={talking} muted={muted} style={style} />
     );
+  // The screen recording, cut from its whole-recording preview copy like the camera when there is one.
+  const screenVideo = (style: React.CSSProperties) =>
+    media?.screenSource ? <SourceCut src={media.screenSource} edl={edl} muted style={style} /> : <OffthreadVideo src={screen} muted style={style} />;
   const cardBox = (opacity = 1) => (
     <div style={{ position: "absolute", left: card.x * width, top: card.y * height, width: bw, height: bh, opacity }}>
       {layout.cardEdge ? (
@@ -499,7 +502,7 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
                     }),
               }}
             >
-              <OffthreadVideo src={screen} muted style={{ position: "absolute", left: 0, top: -ct * vh, width: ww, height: vh, objectFit: "fill", visibility: image || demo || wclip ? "hidden" : "visible" }} />
+              {screenVideo({ position: "absolute", left: 0, top: -ct * vh, width: ww, height: vh, objectFit: "fill", visibility: image || demo || wclip ? "hidden" : "visible" })}
               {wclip ? (
                 <Sequence from={Math.round(wclip.from * fps)} durationInFrames={Math.round((wclip.to - wclip.from) * fps)} layout="none">
                   <OffthreadVideo src={projectFile(project, wclip.src)} muted style={{ position: "absolute", left: 0, top: 0, width: ww, height: wh, objectFit: "cover" }} />
@@ -563,7 +566,7 @@ export const Main: React.FC<MainProps> = ({ project, edl, layout, plan, sfxLib =
     <AbsoluteFill style={{ background: "#000" }}>
       <AbsoluteFill style={{ visibility: full ? "hidden" : "visible" }}>
         <AbsoluteFill style={{ transform: zr ? `scale(${1 + (zr.scale - 1) * za})` : undefined, transformOrigin: zr ? `${zr.x * 100}% ${zr.y * 100}%` : undefined }}>
-          <OffthreadVideo src={screen} muted style={{ position: "absolute", left: 0, top: 0, width: `${fitW * 100}%`, height: "100%", objectFit: fitW < 1 ? "fill" : "cover", visibility: image || demo ? "hidden" : "visible" }} />
+          {screenVideo({ position: "absolute", left: 0, top: 0, width: `${fitW * 100}%`, height: "100%", objectFit: fitW < 1 ? "fill" : "cover", visibility: image || demo ? "hidden" : "visible" })}
           {fitW < 1 && layout.screenPad ? (
             <Img src={projectFile(project, layout.screenPad)} style={{ position: "absolute", left: `${fitW * 100}%`, top: 0, width: `${(1 - fitW) * 100 + 0.1}%`, height: "100%", visibility: image || demo ? "hidden" : "visible" }} />
           ) : null}

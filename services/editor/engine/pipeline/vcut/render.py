@@ -442,38 +442,45 @@ def make_proxy(project: Project, name: str) -> Path:
 
 SOURCE_PROXY_HEIGHT = 540
 SOURCE_PROXY_BITRATE = "600k"
+SCREEN_SOURCE_PROXY_HEIGHT = 720
+SCREEN_SOURCE_PROXY_BITRATE = "1000k"
 
 
-def make_source_proxy(project: Project) -> Path:
-    """A small, graded copy of the whole talking-head recording (`out/proxy/source.mp4`) on the master-audio timeline
-    (time t here = source time t in the edit list), so the live preview can play any cut straight from it: changing the
-    cut then needs no render. 540p at ~600 kb/s, a keyframe every 0.5 s for quick jumps between segments, mono AAC."""
+def make_source_proxy(project: Project, name: str = "talking") -> Path:
+    """A small copy of a whole recording on the master-audio timeline (time t here = source time t in the edit list),
+    so the live preview can play any cut straight from it: changing the cut then needs no render. A keyframe every
+    0.5 s for quick jumps between segments.
+    - `talking` -> `out/proxy/source.mp4`: graded camera, 540p at ~600 kb/s, mono AAC (the preview's sound).
+    - `screen` -> `out/proxy/screen_source.mp4`: the screen recording, 720p at ~1 Mb/s so text stays legible, no
+      audio. Aligned by its sync offset; the anchor re-sync the full render applies (`screen_sync.json`) is not."""
     probe = load_json(project.work / "probe.json")
     edl = load_json(project.out / "edl.json")
     fps, fpsf = edl["fps"], edl["fps_float"]
-    info, seek = probe["talking"], probe.get("seek", {}).get("talking", 0.0)
-    src = project.talking
+    screen = name == "screen"
+    info, seek = probe[name], probe.get("seek", {}).get(name, 0.0)
+    src = project.screen if screen else project.talking
     if info.get("vfr") or seek < 0:
-        src = cfr_copy(src, project.work / "talking_cfr.mp4", fps, seek, probe["duration"], info)
+        src = cfr_copy(src, project.work / f"{name}_cfr.mp4", fps, seek, probe["duration"], info)
         seek = 0.0
     n = int(probe["duration"] * fpsf)
     step = int(round(fpsf * 60))
     segs = [{"src_start": a, "src_end": min(a + step, n), "out_start": a} for a in range(0, n, step)]
     t0 = time.time()
-    full = project.work / "source_full.mp4"
-    print(f"[render] source proxy: grading {probe['duration'] / 60:.0f} min of the recording at {SOURCE_PROXY_HEIGHT}p…",
-          flush=True)
+    height, bitrate = (SCREEN_SOURCE_PROXY_HEIGHT, SCREEN_SOURCE_PROXY_BITRATE) if screen else (SOURCE_PROXY_HEIGHT, SOURCE_PROXY_BITRATE)
+    full = project.work / f"{name}_source_full.mp4"
+    print(f"[render] {name} source proxy: {probe['duration'] / 60:.0f} min of the recording at {height}p…", flush=True)
     render_one(src, voice_master(project), full, {**edl, "segments": segs, "out_frames": n}, info, "auto",
-               seek=seek, max_height=SOURCE_PROXY_HEIGHT, work=project.work, name="source", grade=True)
-    dst = project.out / "proxy" / "source.mp4"
+               seek=seek, max_height=height, work=project.work, name=f"{name}_source", grade=not screen)
+    dst = project.out / "proxy" / ("screen_source.mp4" if screen else "source.mp4")
     ensure_writable(dst)
     dst.parent.mkdir(exist_ok=True)
     tmp = dst.with_suffix(".part.mp4")
     run(["ffmpeg", "-v", "error", "-y", *hw.decode_args(), "-i", str(full),
-         *hw.encoder_args(SOURCE_PROXY_BITRATE, quality="proxy"),
-         *(["-maxrate", SOURCE_PROXY_BITRATE, "-bufsize", SOURCE_PROXY_BITRATE] if hw.profile()["video"]["encoder"] == "x264" else []),
-         "-g", str(int(round(fpsf / 2))), "-movflags", "+faststart", "-c:a", "aac", "-b:a", "96k", "-ac", "1", str(tmp)])
+         *hw.encoder_args(bitrate, quality="proxy"),
+         *(["-maxrate", bitrate, "-bufsize", bitrate] if hw.profile()["video"]["encoder"] == "x264" else []),
+         "-g", str(int(round(fpsf / 2))), "-movflags", "+faststart",
+         *(["-an"] if screen else ["-c:a", "aac", "-b:a", "96k", "-ac", "1"]), str(tmp)])
     tmp.replace(dst)
     full.unlink(missing_ok=True)
-    print(f"[render] source proxy: {dst.stat().st_size / 1e6:.0f} MB in {time.time() - t0:.0f}s", flush=True)
+    print(f"[render] {name} source proxy: {dst.stat().st_size / 1e6:.0f} MB in {time.time() - t0:.0f}s", flush=True)
     return dst

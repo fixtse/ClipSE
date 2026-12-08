@@ -263,6 +263,8 @@ def cmd_proxy(p: Project, args) -> None:
 def cmd_source_proxy(p: Project, args) -> None:
     from .render import make_source_proxy
     make_source_proxy(p)
+    if p.screen.resolve() != p.talking.resolve():
+        make_source_proxy(p, "screen")
 
 
 def cmd_qa(p: Project, args) -> None:

@@ -23,7 +23,7 @@ from .catalog import catalog, valid_font
 from .compose import compose
 from .config import settings
 from .jobs import Job, Runner
-from .steps import AUDIO_EXTS, STEPS, media_current, broll_clips_for, has_screen, images_for, layout_mode, resolve_destination, sfx_library
+from .steps import AUDIO_EXTS, STEPS, instant, media_current, broll_clips_for, has_screen, images_for, layout_mode, resolve_destination, sfx_library
 from .timeline import Timeline
 from .workspace import (EditError, Workspace, atomic_write, bump, checked_media, link_inputs, new_state, now,
                         stage_done, stage_failed, stage_view)
@@ -374,8 +374,8 @@ def _cut_state(w: Workspace, h: dict[str, list] | None = None) -> dict[str, Any]
 
 
 def _instant(w: Workspace) -> bool:
-    """Cut changes can be previewed without rendering: there is a source preview copy and no screen recording."""
-    return (w.out / "proxy" / "source.mp4").exists() and not has_screen(w.load())
+    """Cut changes can be previewed without rendering (preview copies of the camera and any screen recording)."""
+    return instant(w)
 
 
 def _refit(w: Workspace, result: dict[str, Any]) -> dict[str, Any]:
@@ -730,7 +730,8 @@ def preview_info(edit_id: str) -> dict[str, Any]:
             # Changes with every build, so the browser can keep its copy of the proxies until then.
             "version": int(proxy.stat().st_mtime) if proxy.exists() else 0,
             # The whole recording, which the preview cuts itself from the edit list (no rebuild per cut change).
-            "source": _instant(w), "sourceVersion": int(source.stat().st_mtime) if source.exists() else 0}
+            "source": _instant(w), "sourceVersion": int(source.stat().st_mtime) if source.exists() else 0,
+            "screenSource": _instant(w) and has_screen(w.load())}
 
 
 @app.get("/preview/preview.js", dependencies=[Depends(authorized)])

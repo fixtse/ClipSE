@@ -21,7 +21,7 @@ import { calculateFinalMetadata, Final, FinalProps } from "../Final";
 import type { CutWord } from "../lib/edl";
 
 /** `source`: play the cut from the whole recording (`out/proxy/source.mp4`, version `sourceVersion`). */
-type Config = { project: string; proxy?: boolean; version?: number; source?: boolean; sourceVersion?: number };
+type Config = { project: string; proxy?: boolean; version?: number; source?: boolean; sourceVersion?: number; screenSource?: boolean };
 const config = (window as unknown as { __EDITOR_PREVIEW__: Config })
   .__EDITOR_PREVIEW__;
 
@@ -228,13 +228,21 @@ const localMedia = async (props: FinalProps, onProgress: (pct: number, label: st
   const layout = props.layout;
   const end = props.edl?.out_s ?? Infinity;
   const talkingOnly = !!layout && !layout.phoneRec && !layout.window && (layout.full ?? []).some((r) => r.from <= 0.05 && r.to >= end - 0.05);
-  if (talkingOnly && config.source) {
-    // Instant cut previews: the whole recording, cut here from the edit list, so cut changes need no new download.
+  if (config.source && (talkingOnly || config.screenSource)) {
+    // Instant cut previews: the whole recordings, cut here from the edit list, so cut changes need no new download.
     const v = config.sourceVersion ?? 0;
-    const source = await localCopy("out/proxy/source.mp4", (got, total) => {
-      onProgress(total ? Math.min(99, Math.round((got / total) * 100)) : 0, `${Math.round(got / 1e6)} of ${total ? Math.round(total / 1e6) : "?"} MB`);
-    }, v);
-    return { source };
+    const files = ["out/proxy/source.mp4", ...(config.screenSource && !talkingOnly ? ["out/proxy/screen_source.mp4"] : [])];
+    const got: Record<string, [number, number]> = {};
+    const [source, screenSource] = await Promise.all(
+      files.map((rel) =>
+        localCopy(rel, (g, t) => {
+          got[rel] = [g, t];
+          const [a, b] = Object.values(got).reduce(([x, y], [p, q]) => [x + p, y + q], [0, 0]);
+          onProgress(b ? Math.min(99, Math.round((a / b) * 100)) : 0, `${Math.round(a / 1e6)} of ${b ? Math.round(b / 1e6) : "?"} MB`);
+        }, v),
+      ),
+    );
+    return { source, ...(screenSource ? { screenSource } : {}) };
   }
   const names = talkingOnly ? ["talking"] : ["talking", "screen"];
   const sizes: Record<string, [number, number]> = {};
@@ -253,7 +261,7 @@ const localMedia = async (props: FinalProps, onProgress: (pct: number, label: st
   return Object.fromEntries(urls.filter(([, u]) => u)) as { talking?: string; screen?: string };
 };
 
-let media: Promise<{ talking?: string; screen?: string; source?: string } | undefined> | null = null;
+let media: Promise<{ talking?: string; screen?: string; source?: string; screenSource?: string } | undefined> | null = null;
 
 const load = async (onProgress: (pct: number, label: string) => void): Promise<Loaded> => {
   const input = {
