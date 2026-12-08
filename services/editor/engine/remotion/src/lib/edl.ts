@@ -27,13 +27,13 @@ export type CutWord = { w: string; start: number; end: number; src_i: number };
 export const projectFile = (project: string, path: string) => staticFile(`${project}/${path}`);
 
 export const loadEdl = async (project: string): Promise<Edl> => {
-  const res = await fetch(projectFile(project, "out/edl.json"));
+  const res = await fetch(projectFile(project, "out/edl.json"), { cache: "no-cache" });
   if (!res.ok) throw new Error(`No edl.json for project "${project}". Run the cut pipeline first.`);
   return res.json();
 };
 
 export const loadWords = async (project: string): Promise<CutWord[]> => {
-  const res = await fetch(projectFile(project, "out/transcript_cut.json"));
+  const res = await fetch(projectFile(project, "out/transcript_cut.json"), { cache: "no-cache" });
   if (!res.ok) return [];
   return (await res.json()).words;
 };

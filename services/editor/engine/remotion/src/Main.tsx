@@ -163,15 +163,15 @@ export type MainProps = {
 
 export const calculateMainMetadata: CalculateMetadataFunction<MainProps> = async ({ props }) => {
   const edl = await loadEdl(props.project);
-  const res = await fetch(projectFile(props.project, "out/layout.json"));
+  const res = await fetch(projectFile(props.project, "out/layout.json"), { cache: "no-cache" });
   const layout: Layout = res.ok ? await res.json() : { card: DEFAULT_CARD, full: [], punchIn: 1.08 };
   layout.card = { ...DEFAULT_CARD, ...layout.card };
 
   let plan: MotionPlan | undefined;
   let sfxLib: SfxLib = {};
-  const mres = await fetch(projectFile(props.project, `out/${props.motionFile ?? "motion.json"}`));
+  const mres = await fetch(projectFile(props.project, `out/${props.motionFile ?? "motion.json"}`), { cache: "no-cache" });
   if (mres.ok) {
-    const wordsRes = await fetch(projectFile(props.project, "out/transcript_cut.json"));
+    const wordsRes = await fetch(projectFile(props.project, "out/transcript_cut.json"), { cache: "no-cache" });
     const words: CutWord[] = wordsRes.ok ? (await wordsRes.json()).words : [];
     plan = resolvePlan(await mres.json(), words);
   }

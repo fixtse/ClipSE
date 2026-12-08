@@ -44,7 +44,7 @@ export const calculateFinalMetadata: CalculateMetadataFunction<FinalProps> = asy
   const bounds = cardFrames > 0 ? [0, ...chapters.map((c) => c.at), total] : [0, total];
   const segments = bounds.slice(0, -1).map((s, i) => ({ start: s, end: bounds[i + 1] }));
 
-  const wordsRes = await fetch(staticFile(`${props.project}/out/transcript_cut.json`));
+  const wordsRes = await fetch(staticFile(`${props.project}/out/transcript_cut.json`), { cache: "no-cache" });
   const words: CutWord[] = wordsRes.ok ? (await wordsRes.json()).words : [];
   const shift = (cutSec: number) => cutSec + (chapters.filter((c) => c.at <= cutSec * fps + 0.5).length * cardFrames) / fps;
   const speech: [number, number][] = [];
