@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Easing, interpolate, OffthreadVideo, Sequence, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { GlowFrame } from "./glow";
-import { CANVAS_BG } from "./theme";
+import { BrandBackdrop } from "./EndScreen";
 
 /**
  * B-roll over the edit (`layout.brolls`, written by the editor service from the plan's `brolls`).
@@ -115,7 +115,8 @@ export const BrollLayer: React.FC<{
     const cardH = Math.min(phH, Math.round(cardW * 0.9));
     const slide = interpolate(presence, [0, 1], [60, 0]);
     return (
-      <AbsoluteFill style={{ background: CANVAS_BG, opacity: presence }}>
+      <AbsoluteFill style={{ opacity: presence }}>
+        <BrandBackdrop />
         <div style={{ position: "absolute", left: phX - bz - slide, top: pad - bz, width: phW + 2 * bz, height: phH + 2 * bz, borderRadius: r + bz, background: "#08080a", boxShadow: "0 0 0 2px rgba(70,74,86,1), 0 28px 70px rgba(0,0,0,0.75)" }} />
         <div style={{ position: "absolute", left: phX - slide, top: pad, width: phW, height: phH, borderRadius: r, overflow: "hidden" }}>
           <AbsoluteFill>{clips(phW / phH)}</AbsoluteFill>
@@ -148,7 +149,8 @@ export const BrollLayer: React.FC<{
       </div>
     );
     return (
-      <AbsoluteFill style={{ background: CANVAS_BG, opacity: presence }}>
+      <AbsoluteFill style={{ opacity: presence }}>
+        <BrandBackdrop />
         {panel(pad, panelW, panelBoxH, -slide, clips(panelW / panelBoxH))}
         {panel(pad * 2 + panelW, faceW, panelBoxH, slide, face, true)}
       </AbsoluteFill>

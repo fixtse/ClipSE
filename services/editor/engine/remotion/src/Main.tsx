@@ -18,6 +18,7 @@ import { CameraCrop, CameraVideoContext, Card, FaceContext } from "./lib/camera"
 import { CutWord, Edl, loadEdl, projectFile } from "./lib/edl";
 import { MotionLayer, presence, reframe, scenePresence, SfxLib, SfxTrack } from "./motion/MotionLayer";
 import { BrollLayer, BrollSegment } from "./motion/broll";
+import { BrandBackdrop } from "./motion/EndScreen";
 import { DemoClip, DemoPanel, PhoneClip, PhoneLayer, phonesReframe } from "./motion/phones";
 import { ACCENT, ACCENT_RGB, CANVAS_BG, EDGE_GRADIENT } from "./motion/theme";
 import { isScene, MotionPlan, resolvePlan } from "./motion/types";
@@ -83,7 +84,7 @@ export const DEFAULT_CARD: Card = {
   zoom: 1.18,
 };
 
-const CanvasBackdrop: React.FC = () => <AbsoluteFill style={{ background: CANVAS_BG }} />;
+const CanvasBackdrop: React.FC = () => <BrandBackdrop />;
 
 const faceAt = (layout: Layout, t: number) => {
   const k = layout.faceKeys;

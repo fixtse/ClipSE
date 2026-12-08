@@ -15,17 +15,13 @@ const MARKS: [number, number, number, number][] = [
 ];
 
 /**
- * The last seconds of a video (`plan.endScreenSeconds`): a calm, on-brand backdrop that leaves room for YouTube's
- * end-screen elements (two videos on the sides and the subscribe button in the middle, added in YouTube Studio).
- * The last frame of the video eases into it: it pushes in, blurs and fades while the backdrop appears.
+ * The channel backdrop: navy gradient, a slowly drifting accent dot grid and faint floating channel marks.
+ * `glow` (0..1) fades the accent glow, dots and marks in; the end screen ramps it, other layouts keep it at 1.
  */
-export const EndScreen: React.FC<{ backdrop?: React.ReactNode }> = ({ backdrop }) => {
+export const BrandBackdrop: React.FC<{ glow?: number }> = ({ glow = 1 }) => {
   const frame = useCurrentFrame();
-  const { fps, durationInFrames } = useVideoConfig();
+  const { fps } = useVideoConfig();
   const t = frame / fps;
-  const total = durationInFrames / fps;
-  const out = interpolate(t, [0, 0.9], [0, 1], { ...CLAMP, easing: Easing.inOut(Easing.cubic) });
-  const glow = interpolate(t, [0.3, 1.6], [0, 1], CLAMP);
   const drift = t * 6;
   return (
     <AbsoluteFill style={{ background: "#0B1020", overflow: "hidden" }}>
@@ -62,6 +58,25 @@ export const EndScreen: React.FC<{ backdrop?: React.ReactNode }> = ({ backdrop }
             />
           ))
         : null}
+    </AbsoluteFill>
+  );
+};
+
+/**
+ * The last seconds of a video (`plan.endScreenSeconds`): a calm, on-brand backdrop that leaves room for YouTube's
+ * end-screen elements (two videos on the sides and the subscribe button in the middle, added in YouTube Studio).
+ * The last frame of the video eases into it: it pushes in, blurs and fades while the backdrop appears.
+ */
+export const EndScreen: React.FC<{ backdrop?: React.ReactNode }> = ({ backdrop }) => {
+  const frame = useCurrentFrame();
+  const { fps, durationInFrames } = useVideoConfig();
+  const t = frame / fps;
+  const total = durationInFrames / fps;
+  const out = interpolate(t, [0, 0.9], [0, 1], { ...CLAMP, easing: Easing.inOut(Easing.cubic) });
+  const glow = interpolate(t, [0.3, 1.6], [0, 1], CLAMP);
+  return (
+    <AbsoluteFill style={{ background: "#0B1020", overflow: "hidden" }}>
+      <BrandBackdrop glow={glow} />
       {backdrop ? (
         <AbsoluteFill
           style={{
