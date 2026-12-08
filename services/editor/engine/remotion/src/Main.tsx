@@ -284,14 +284,15 @@ export const cameraAt = (frame: number, fps: number, edl: Edl, layout: Layout, p
 
 /**
  * The talking head cut live from the source recording: one video per edit-list segment, each starting at its source
- * frame (premounted a little early so the jump to the next segment is ready when it comes).
+ * frame, premounted 2 s early so the browser has already sought to it and buffered it when the jump comes (short
+ * segments, like the silence a hold borrows from elsewhere in the recording, otherwise stall the audio).
  */
 const SourceCut: React.FC<{ src: string; edl: Edl; muted: boolean; style: React.CSSProperties }> = ({ src, edl, muted, style }) => (
   <>
     {edl.segments.map((sg) => {
       const n = sg.n_out ?? sg.src_end - sg.src_start;
       return n > 0 ? (
-        <Sequence key={`${sg.out_start}-${sg.src_start}`} from={sg.out_start} durationInFrames={n} premountFor={20}>
+        <Sequence key={`${sg.out_start}-${sg.src_start}`} from={sg.out_start} durationInFrames={n} premountFor={60}>
           {getRemotionEnvironment().isRendering ? (
             // Rendering: frame-exact decoding (the browser's <video> can show a stale frame after a seek).
             <OffthreadVideo src={src} trimBefore={sg.src_start} muted={muted} playbackRate={sg.rate ?? 1} style={{ position: "absolute", inset: 0, ...style }} />
