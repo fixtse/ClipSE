@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from fractions import Fraction
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -514,6 +515,39 @@ def draft(ctx: Context) -> dict[str, Any]:
     return {"file": f"out/{name}", "round": n, "warnings": composed["warnings"], "durationS": composed["durationS"]}
 
 
+def clip(ctx: Context) -> dict[str, Any]:
+    """Render one section of the video (`fromS`-`toS` in final-video seconds, max 3 minutes) at 1080p to check it,
+    exactly as the render will look: frame-exact decoding instead of the live preview's seeking browser player.
+    With instant previews it cuts from the source preview copy (no rebuild); otherwise the cut media is made current."""
+    require(ctx, "out/edl.json", "Build the cut first")
+    require(ctx, "out/motion.json", "Make a motion plan first")
+    a, b = float(ctx.job.options.get("fromS", 0)), float(ctx.job.options.get("toS", 0))
+    if not 0 <= a < b or b - a > 180:
+        raise EditError("Pick a section of up to 3 minutes", 400)
+    edl = ctx.ws.json("out/edl.json") or {}
+    fps = float(edl.get("fps_float") or 30)
+    source = ctx.ws.out / "proxy" / "source.mp4"
+    media: dict[str, str] = {}
+    if source.exists() and not has_screen(state(ctx)):
+        media = {"source": f"/public/{ctx.ws.id}/out/proxy/source.mp4"}
+    else:
+        _ensure_cut_media(ctx)
+    _render_env(ctx)
+    (ctx.ws.out / "clips").mkdir(exist_ok=True)
+    name = f"clips/clip-{int(a * 1000)}-{int(b * 1000)}-{int(time.time())}.mp4"
+    props = json.dumps({"project": ctx.ws.id, "motionFile": "motion.json", **({"media": media} if media else {})})
+    ctx.progress(0.03, "Rendering the section")
+
+    def on_line(line: str):
+        m = re.search(r"Rendered (\d+)/(\d+)", line)
+        return 0.03 + 0.95 * int(m.group(1)) / max(1, int(m.group(2))) if m else None
+
+    ctx.run(["npx", "remotion", "render", "Final", str(ctx.ws.out / name), f"--frames={int(a * fps)}-{int(b * fps) - 1}",
+             "--scale=0.5", "--timeout=120000", f"--gl={ctx.settings.remotion_gl}", f"--props={props}"],
+            "Rendering the section", cwd=ctx.settings.engine / "remotion", on_line=on_line)
+    return {"file": f"out/{name}", "fromS": a, "toS": b}
+
+
 def final(ctx: Context) -> dict[str, Any]:
     st = state(ctx)
     require(ctx, "out/edl.json", "Build the cut first")
@@ -725,6 +759,7 @@ STEPS = {
     "visuals": visuals,
     "draft": draft,
     "final": final,
+    "clip": clip,
     "short": short,
     "stills": stills,
     "export": export,
