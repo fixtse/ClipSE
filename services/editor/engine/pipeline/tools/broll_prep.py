@@ -25,8 +25,8 @@ from vcut.common import PROJECTS  # noqa: E402
 
 
 SR = 48000
-MUSIC_LUFS = -20.0  # in the pauses
-DUCK_DB = -11.0     # under the voice
+PAUSE_DB = -3.0   # music in the pauses, relative to the voice
+DUCK_DB = -13.0   # further down while the voice is speaking
 
 
 def prepare_music(job: dict, dst: Path) -> None:
@@ -42,7 +42,7 @@ def prepare_music(job: dict, dst: Path) -> None:
     duck = np.zeros(len(x))
     for a, b in job.get("speech") or []:  # down 0.3 s before the voice, back up over 0.7 s after it
         duck = np.maximum(duck, np.interp(t, [a - 0.4, a - 0.1, b + 0.1, b + 0.8], [0, 1, 1, 0]))
-    gain = 10 ** ((MUSIC_LUFS - lufs + DUCK_DB * duck) / 20)
+    gain = 10 ** ((float(job["voiceDb"]) + PAUSE_DB - lufs + DUCK_DB * duck) / 20)
     gain *= np.clip(t / 0.4, 0, 1) * np.clip((dur - t) / 1.2, 0, 1)
     tmp = dst.with_suffix(".tmp.wav")
     sf.write(str(tmp), x * gain[:, None].astype(np.float32), SR, subtype="PCM_16")

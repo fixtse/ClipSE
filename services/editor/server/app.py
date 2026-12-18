@@ -23,7 +23,7 @@ from .catalog import catalog, valid_font
 from .compose import compose
 from .config import settings
 from .jobs import Job, Runner
-from .steps import AUDIO_EXTS, STEPS, instant, media_current, broll_clips_for, has_screen, images_for, layout_mode, resolve_destination, sfx_library
+from .steps import AUDIO_EXTS, STEPS, instant, media_current, broll_clips_for, broll_music_for, has_screen, images_for, layout_mode, resolve_destination, sfx_library
 from .timeline import Timeline
 from .workspace import (EditError, Workspace, atomic_write, bump, checked_media, link_inputs, new_state, now,
                         stage_done, stage_failed, stage_view)
@@ -614,7 +614,8 @@ def put_plan(edit_id: str, body: dict[str, Any]) -> dict[str, Any]:
                     "members": st.get("members") or []}
         result = {**compose(w.dir, resolved, images=images_for(settings.media_roots, resolved),
                             sfx_library=sfx_library(settings),
-                            broll_clips=broll_clips_for(settings.media_roots, resolved)), "applied": True}
+                            broll_clips=broll_clips_for(settings.media_roots, resolved),
+                            broll_music=broll_music_for(settings, resolved)), "applied": True}
         atomic_write(w.work / "plan_result.json", json.dumps(result, indent=2))
     w.update(lambda s: bump(s, "plan"))
     return result

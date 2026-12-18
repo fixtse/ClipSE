@@ -454,8 +454,19 @@ def _aspect(path: Path) -> float:
         return 16 / 9
 
 
-def compose_broll_music(p: Plan, plan: dict, segments: list[dict], tracks: dict[str, Path], warnings: list[str]
-                        ) -> tuple[list[dict], list[dict]]:
+DEFAULT_VOICE_DB = -23.0  # when the recording's voice level has not been measured yet
+
+
+def _voice_db(project_dir: Path) -> float:
+    """The recorded voice's level (`work/voice_level.json`): music is set against it, as renders master the mix later."""
+    try:
+        return float(json.loads((project_dir / "work/voice_level.json").read_text())["db"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return DEFAULT_VOICE_DB
+
+
+def compose_broll_music(p: Plan, plan: dict, segments: list[dict], tracks: dict[str, Path], warnings: list[str],
+                        voice_db: float = DEFAULT_VOICE_DB) -> tuple[list[dict], list[dict]]:
     """B-roll `music` (a file of the shared music folder) -> `layout.audioClips` + preparation jobs.
 
     The track plays only while its b-roll is shown: full in the pauses, lowered under the voice, faded at both ends.
@@ -483,7 +494,8 @@ def compose_broll_music(p: Plan, plan: dict, segments: list[dict], tracks: dict[
                 speech[-1][1] = round(e, 3)
             else:
                 speech.append([round(s, 3), round(e, 3)])
-        job = {"music": True, "src": str(src), "duration": round(t1 - t0, 3), "speech": speech}
+        job = {"music": True, "src": str(src), "duration": round(t1 - t0, 3), "speech": speech,
+               "voiceDb": round(voice_db, 1)}
         digest = hashlib.sha1(json.dumps([job, src.stat().st_mtime], sort_keys=True).encode()).hexdigest()[:10]
         rel = f"media/broll/{b}_music_{digest}.wav"
         jobs.append({**job, "dst": rel})
@@ -689,7 +701,8 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
 
     # B-roll
     layout["brolls"], broll_jobs = compose_brolls(p, anchors, plan, broll_clips or {}, warnings, holds)
-    layout["audioClips"], music_jobs = compose_broll_music(p, plan, layout["brolls"], broll_music or {}, warnings)
+    layout["audioClips"], music_jobs = compose_broll_music(p, plan, layout["brolls"], broll_music or {}, warnings,
+                                                           _voice_db(project_dir))
     broll_jobs += music_jobs
     jobs_file = project_dir / "out/broll_jobs.json"
     jobs_file.parent.mkdir(exist_ok=True)
