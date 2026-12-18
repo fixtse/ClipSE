@@ -504,10 +504,15 @@ def compose_current(ctx: Context, plan: dict, build_music: bool) -> dict[str, An
                                 music=_music(ctx, plan, build_music), sfx_library=_sfx_library(ctx),
                                 broll_clips=broll_clips_for(ctx.settings.media_roots, plan),
                                 broll_music=broll_music_for(ctx.settings, plan))
+    _prepare_brolls(ctx)
+    return composed
+
+
+def _prepare_brolls(ctx: Context) -> None:
+    """Cut the b-roll pieces of the composed plan; the ones already made are kept, so this is instant when nothing changed."""
     if ctx.ws.json("out/broll_jobs.json", []):
         ctx.progress(0.03, "Preparing b-roll clips")
         ctx.run([ctx.settings.python, "pipeline/tools/broll_prep.py", ctx.ws.id], "B-roll clips")
-    return composed
 
 
 def _color_env(ctx: Context) -> None:
@@ -555,6 +560,7 @@ def clip(ctx: Context) -> dict[str, Any]:
             media["screenSource"] = f"/public/{ctx.ws.id}/out/proxy/screen_source.mp4"
     else:
         _ensure_cut_media(ctx)
+    _prepare_brolls(ctx)  # saving a plan does not cut its b-roll
     _render_env(ctx)
     (ctx.ws.out / "clips").mkdir(exist_ok=True)
     name = f"clips/clip-{int(a * 1000)}-{int(b * 1000)}-{int(time.time())}.mp4"
