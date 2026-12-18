@@ -14,11 +14,39 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
+import soundfile as sf
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from vcut import hw  # noqa: E402
 from vcut.color import camera_filter  # noqa: E402
 from vcut.common import PROJECTS  # noqa: E402
+
+
+SR = 48000
+MUSIC_LUFS = -20.0  # in the pauses
+DUCK_DB = -11.0     # under the voice
+
+
+def prepare_music(job: dict, dst: Path) -> None:
+    """Cut a track to the b-roll's length (looped if shorter), level it, lower it under the voice and fade the ends."""
+    src, dur = job["src"], float(job["duration"])
+    log = subprocess.run(["ffmpeg", "-nostats", "-i", src, "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
+                         capture_output=True, text=True, check=True).stderr
+    lufs = float([ln for ln in log.splitlines() if ln.strip().startswith("I:")][-1].split()[1])
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", src, "-t", f"{dur:.3f}", "-vn", "-ac", "2",
+                          "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, np.float32).reshape(-1, 2).copy()
+    t = np.arange(len(x)) / SR
+    duck = np.zeros(len(x))
+    for a, b in job.get("speech") or []:  # down 0.3 s before the voice, back up over 0.7 s after it
+        duck = np.maximum(duck, np.interp(t, [a - 0.4, a - 0.1, b + 0.1, b + 0.8], [0, 1, 1, 0]))
+    gain = 10 ** ((MUSIC_LUFS - lufs + DUCK_DB * duck) / 20)
+    gain *= np.clip(t / 0.4, 0, 1) * np.clip((dur - t) / 1.2, 0, 1)
+    tmp = dst.with_suffix(".tmp.wav")
+    sf.write(str(tmp), x * gain[:, None].astype(np.float32), SR, subtype="PCM_16")
+    tmp.rename(dst)
 
 
 def main() -> None:
@@ -28,12 +56,16 @@ def main() -> None:
     folder = project / "media/broll"
     folder.mkdir(parents=True, exist_ok=True)
     wanted = {Path(j["dst"]).name for j in jobs}
-    for old in folder.glob("*.mp4"):
+    for old in [*folder.glob("*.mp4"), *folder.glob("*.wav")]:
         if old.name not in wanted:
             old.unlink()
     for n, job in enumerate(jobs, 1):
         dst = project / job["dst"]
         if dst.exists() and dst.stat().st_size > 0:
+            continue
+        if job.get("music"):
+            prepare_music(job, dst)
+            print(f"[broll] {n}/{len(jobs)} music {Path(job['src']).name} for {job['duration']:.2f}s", flush=True)
             continue
         src = Path(job["src"])
         dur = float(job["duration"])

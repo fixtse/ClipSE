@@ -149,6 +149,19 @@ def test_brolls_share_their_range_across_clips_and_hash_their_inputs(project, tm
     job, = json.loads((ws.out / "broll_jobs.json").read_text())
     assert job["end"] == 2 and job["start"] == 1
 
+    # Music under a b-roll: plays over exactly its range, with the spoken stretches to lower it under.
+    track = tmp_path / "reel.wav"
+    track.write_bytes(b"x")
+    plan["brolls"][0]["music"] = "reel.wav"
+    compose(ws.dir, plan, broll_clips={"c1": clip}, broll_music={"reel.wav": track})
+    layout = json.loads((ws.out / "layout.json").read_text())
+    sound, = layout["audioClips"]
+    assert (sound["from"], sound["to"]) == (layout["brolls"][0]["from"], layout["brolls"][0]["to"])
+    music = json.loads((ws.out / "broll_jobs.json").read_text())[1]
+    assert music["dst"] == sound["src"] and music["speech"] and music["duration"] > 0
+    assert any("was not found" in w for w in compose(ws.dir, plan, broll_clips={"c1": clip})["warnings"])
+    assert json.loads((ws.out / "layout.json").read_text())["audioClips"] == []
+
 
 LIBRARY = {name: {"duration": 0.5, "peak_at": 0.3} for name in (
     "tech-whoosh-in", "tech-whoosh-out", "tech-transition", "tech-pop", "tech-chirp", "tech-click", "tech-bell",

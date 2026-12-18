@@ -85,20 +85,22 @@ const labelOf = (item: Record<string, unknown>): string => {
   return String(item.type ?? "graphic");
 };
 
-/** b-roll pieces whose prepared clip is not there yet (prepared at the next draft render) are left out. */
+/** b-roll pieces (and their music) whose prepared clip is not there yet (prepared at the next draft render) are left out. */
 const presentBrolls = async (props: FinalProps) => {
   const brolls = props.layout?.brolls ?? [];
-  if (!brolls.length) return props;
-  const ok = await Promise.all(
-    brolls.map((b) =>
+  const audioClips = props.layout?.audioClips ?? [];
+  if (!brolls.length && !audioClips.length) return props;
+  const present = (items: readonly { src: string }[]) => Promise.all(
+    items.map((b) =>
       fetch(staticFile(`${props.project}/${b.src}`), { method: "HEAD" })
         .then((r) => r.ok)
         .catch(() => false),
     ),
   );
+  const [ok, audioOk] = await Promise.all([present(brolls), present(audioClips)]);
   return {
     ...props,
-    layout: { ...props.layout!, brolls: brolls.filter((_, i) => ok[i]) },
+    layout: { ...props.layout!, brolls: brolls.filter((_, i) => ok[i]), audioClips: audioClips.filter((_, i) => audioOk[i]) },
   };
 };
 

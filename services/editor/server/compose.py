@@ -454,8 +454,45 @@ def _aspect(path: Path) -> float:
         return 16 / 9
 
 
-def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Path], warnings: list[str]
-                   ) -> tuple[list[dict], list[dict]]:
+def compose_broll_music(p: Plan, plan: dict, segments: list[dict], tracks: dict[str, Path], warnings: list[str]
+                        ) -> tuple[list[dict], list[dict]]:
+    """B-roll `music` (a file of the shared music folder) -> `layout.audioClips` + preparation jobs.
+
+    The track plays only while its b-roll is shown: full in the pauses, lowered under the voice, faded at both ends.
+    `tools/broll_prep.py` bakes that level into the file, so the preview and every render play it the same way.
+    """
+    clips: list[dict] = []
+    jobs: list[dict] = []
+    for b in dict.fromkeys(s["group"] for s in segments):
+        row = next((r for n, r in enumerate(plan.get("brolls") or []) if (r.get("id") or f"B{n + 1}") == b), None)
+        name = str((row or {}).get("music") or "")
+        if not name:
+            continue
+        src = tracks.get(name)
+        if src is None:
+            warnings.append(f"b-roll {b}: music '{name}' was not found, skipped")
+            continue
+        t0 = min(s["from"] for s in segments if s["group"] == b)
+        t1 = max(s["to"] for s in segments if s["group"] == b)
+        speech: list[list[float]] = []
+        for w in p.order:
+            s, e = p.T(w) - t0, p.E(w) - t0
+            if e <= 0 or s >= t1 - t0:
+                continue
+            if speech and s - speech[-1][1] < 0.6:
+                speech[-1][1] = round(e, 3)
+            else:
+                speech.append([round(s, 3), round(e, 3)])
+        job = {"music": True, "src": str(src), "duration": round(t1 - t0, 3), "speech": speech}
+        digest = hashlib.sha1(json.dumps([job, src.stat().st_mtime], sort_keys=True).encode()).hexdigest()[:10]
+        rel = f"media/broll/{b}_music_{digest}.wav"
+        jobs.append({**job, "dst": rel})
+        clips.append({"from": round(t0, 3), "to": round(t1, 3), "src": rel, "note": f"music under b-roll {b}"})
+    return clips, jobs
+
+
+def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Path], warnings: list[str],
+                   holds: dict[str, float] | None = None) -> tuple[list[dict], list[dict]]:
     """Plan `brolls` -> timed layout segments (one per clip, sharing the range in order) + clip-preparation jobs.
 
     Each job cuts exactly the shown stretch of a clip, converted and graded like the camera (HDR tone mapping + the
@@ -479,6 +516,9 @@ def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Pat
             continue
         t0 = max(0.0, p.T(a) - 0.06)
         t1 = min(p.END, p.E(z) + 0.22)
+        if str(z) in (holds or {}) and anchors.pos[z] + 1 < len(p.order):
+            # A hold after its last word is time given to the b-roll: stay up until just before the next word.
+            t1 = max(t1, p.T(p.order[anchors.pos[z] + 1]) - 0.2)
         if any(t0 < e1 and s0 < t1 for s0, e1 in taken):
             warnings.append(f"b-roll {bid}: overlaps another b-roll, skipped")
             continue
@@ -545,7 +585,7 @@ def compose_brolls(p: Plan, anchors: "Anchors", plan: dict, clips: dict[str, Pat
 
 def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = None,
             music: dict | None = None, sfx_library: dict | None = None,
-            broll_clips: dict[str, Path] | None = None) -> dict:
+            broll_clips: dict[str, Path] | None = None, broll_music: dict[str, Path] | None = None) -> dict:
     """Write `out/motion.json` + `out/layout.json` for `plan`. Returns `{"warnings": [...], "items": n, ...}`."""
     project_dir = Path(project_dir)
     p = Plan(project_dir)
@@ -648,7 +688,9 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
                    **({"note": str(item["note"])[:120]} if item.get("note") else {}))
 
     # B-roll
-    layout["brolls"], broll_jobs = compose_brolls(p, anchors, plan, broll_clips or {}, warnings)
+    layout["brolls"], broll_jobs = compose_brolls(p, anchors, plan, broll_clips or {}, warnings, holds)
+    layout["audioClips"], music_jobs = compose_broll_music(p, plan, layout["brolls"], broll_music or {}, warnings)
+    broll_jobs += music_jobs
     jobs_file = project_dir / "out/broll_jobs.json"
     jobs_file.parent.mkdir(exist_ok=True)
     jobs_file.write_text(json.dumps(broll_jobs, indent=1) + "\n")

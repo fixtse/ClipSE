@@ -485,13 +485,25 @@ def broll_clips_for(media_roots: list[Path], plan: dict) -> dict[str, Path]:
     return out
 
 
+def broll_music_for(settings, plan: dict) -> dict[str, Path]:
+    """Tracks of the shared music folder the plan plays under its b-roll; missing ones are left out (a warning)."""
+    out = {}
+    for name in {str(b["music"]) for b in plan.get("brolls") or [] if b.get("music")}:
+        try:
+            out[name] = music_track(settings, name)
+        except EditError:
+            continue
+    return out
+
+
 def compose_current(ctx: Context, plan: dict, build_music: bool) -> dict[str, Any]:
     st = state(ctx)
     plan = {**plan, "layout": {**(plan.get("layout") or {}), "mode": layout_mode(st)},
             "members": st.get("members") or []}
     composed = composer.compose(ctx.ws.dir, plan, images=images_for(ctx.settings.media_roots, plan),
                                 music=_music(ctx, plan, build_music), sfx_library=_sfx_library(ctx),
-                                broll_clips=broll_clips_for(ctx.settings.media_roots, plan))
+                                broll_clips=broll_clips_for(ctx.settings.media_roots, plan),
+                                broll_music=broll_music_for(ctx.settings, plan))
     if ctx.ws.json("out/broll_jobs.json", []):
         ctx.progress(0.03, "Preparing b-roll clips")
         ctx.run([ctx.settings.python, "pipeline/tools/broll_prep.py", ctx.ws.id], "B-roll clips")
