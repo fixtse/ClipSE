@@ -465,6 +465,43 @@ def _voice_db(project_dir: Path) -> float:
         return DEFAULT_VOICE_DB
 
 
+MIN_VISIBLE_GRAPHIC_S = 1.2
+
+
+def drop_hidden_items(p: Plan, segments: list[dict]) -> list[str]:
+    """B-roll is drawn over the graphics: one that plays behind it is left out, sounds included, and one that is partly
+    behind it only plays the part that is seen (or is left out when that is too short to read). Returns the ids left out."""
+    hidden: list[str] = []
+    ranges: list[list[float]] = []
+    for s in sorted(segments, key=lambda s: s["from"]):
+        if ranges and s["from"] - ranges[-1][1] < 0.05:
+            ranges[-1][1] = max(ranges[-1][1], s["to"])
+        else:
+            ranges.append([s["from"], s["to"]])
+    kept = []
+    for it in p.items:
+        a, b = p._resolve_t(it["from"]), p._resolve_t(it["to"])
+        pieces = [(a, b)]
+        for t0, t1 in ranges:
+            pieces = [q for x, y in pieces for q in ((x, min(y, t0)), (max(x, t1), y)) if q[1] - q[0] > 0.01]
+        if pieces == [(a, b)]:
+            kept.append(it)
+            continue
+        x, y = max(pieces, key=lambda q: q[1] - q[0], default=(a, a))
+        if y - x < min(MIN_VISIBLE_GRAPHIC_S, b - a):
+            hidden.append(str(it.get("id")))
+            continue
+        if x > a:
+            it["from"] = round(x, 3)
+        if y < b:
+            it["to"] = round(y, 3)
+        if it.get("sfx"):
+            it["sfx"] = [s for s in it["sfx"] if x - 0.3 <= p._resolve_t(s["at"]) <= y + 0.3]
+        kept.append(it)
+    p.items[:] = kept
+    return hidden
+
+
 def compose_broll_music(p: Plan, plan: dict, segments: list[dict], tracks: dict[str, Path], warnings: list[str],
                         voice_db: float = DEFAULT_VOICE_DB) -> tuple[list[dict], list[dict]]:
     """B-roll `music` (a file of the shared music folder) -> `layout.audioClips` + preparation jobs.
@@ -701,6 +738,7 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
 
     # B-roll
     layout["brolls"], broll_jobs = compose_brolls(p, anchors, plan, broll_clips or {}, warnings, holds)
+    hidden = drop_hidden_items(p, layout["brolls"])
     layout["audioClips"], music_jobs = compose_broll_music(p, plan, layout["brolls"], broll_music or {}, warnings,
                                                            _voice_db(project_dir))
     broll_jobs += music_jobs
@@ -778,6 +816,7 @@ def compose(project_dir: Path, plan: dict, *, images: dict[str, Path] | None = N
     (project_dir / "out/motion.json").write_text(json.dumps(motion, indent=2) + "\n")
     return {
         "warnings": warnings,
+        "hidden": hidden,
         "items": len(motion["items"]),
         "chapters": len(chapter_list),
         "fullRanges": len(layout_out.get("full", [])),

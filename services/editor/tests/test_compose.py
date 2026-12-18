@@ -149,6 +149,16 @@ def test_brolls_share_their_range_across_clips_and_hash_their_inputs(project, tm
     job, = json.loads((ws.out / "broll_jobs.json").read_text())
     assert job["end"] == 2 and job["start"] == 1
 
+    # Graphics behind a b-roll are not drawn and make no sound; one partly behind it plays only where it is seen.
+    from server.compose import drop_hidden_items
+
+    class Items:
+        items = [{"id": "in", "from": 2.5, "to": 4.0, "sfx": [{"at": 2.5}]}, {"id": "out", "from": 8.0, "to": 9.0},
+                 {"id": "part", "from": 4.0, "to": 8.0, "sfx": [{"at": 4.0}, {"at": 7.0}]}, {"id": "brief", "from": 1.0, "to": 4.0}]
+        _resolve_t = staticmethod(float)
+    assert drop_hidden_items(Items, [{"from": 2.0, "to": 3.0}, {"from": 3.0, "to": 5.0}]) == ["in", "brief"]
+    assert Items.items == [{"id": "out", "from": 8.0, "to": 9.0}, {"id": "part", "from": 5.0, "to": 8.0, "sfx": [{"at": 7.0}]}]
+
     # Music under a b-roll: plays over exactly its range, with the spoken stretches to lower it under.
     track = tmp_path / "reel.wav"
     track.write_bytes(b"x")

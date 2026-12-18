@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,7 @@ TO_OUT = "scale=out_color_matrix=bt601:out_range=pc,format=yuvj420p"
 MATCH = "lutrgb=r='clip(val-2,0,255)':g='clip(val-2,0,255)':b='clip(val-2,0,255)'"
 SRC = Path()
 GL = os.environ.get("REMOTION_GL", "angle")
+BROWSERS = int(os.environ.get("HY_BROWSERS", "3"))
 SCR_FLAGS = os.environ.get("HY_SCR_FLAGS", "bilinear")
 CAM_FLAGS = os.environ.get("HY_CAM_FLAGS", "bicubic")
 CAM_PARAMS = os.environ.get("HY_CAM_PARAMS", ":param0=0.1:param1=0.5")
@@ -174,23 +176,39 @@ def render_remotion(root: Path, rem: Path, idx: list[int], props: str, conc: str
                     only: tuple[int, int] | None = None) -> None:
     """Render FinalSubset's frames in chunks; output frame i is saved as `rem/{idx[i]:06d}.{fmt}`. `done(k)` says
     whether frame k is already finished elsewhere (the composited overlays), so a resumed render skips it."""
+    from concurrent.futures import ThreadPoolExecutor
+
     rem.mkdir(exist_ok=True)
-    tmp = rem.parent / "frames_tmp"
     n = len(idx)
     have = done or (lambda k: (rem / f"{k:06d}.{fmt}").exists())
     lo, hi = only or (0, n)
-    for a in range(lo, hi, chunk):
-        b = min(hi, a + chunk) - 1
-        if all(have(idx[i]) for i in (a, b)):
-            continue
-        cmd = [hw.npx(), "remotion", "render", "FinalSubset", str(tmp), "--sequence", f"--image-format={fmt}",
+
+    drawn: dict[int, int] = {}
+
+    def draw(cmd: list[str], a: int) -> bool:
+        """Run one browser, adding its frames to the chunk's count (`Rendered x/y`, read by the editor's progress)."""
+        tail: list[str] = []
+        with subprocess.Popen(cmd, cwd=root / "remotion", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              errors="replace") as p:
+            for line in p.stdout:
+                m = re.search(r"Rendered (\d+)/\d+", line)
+                if not m:
+                    tail = [*tail, line][-40:]
+                elif int(m.group(1)) % 10 == 0:
+                    drawn[a] = int(m.group(1))
+                    print(f"Rendered {sum(drawn.values())}/{span}", flush=True)
+        if p.returncode:
+            print("".join(tail), flush=True)
+        return p.returncode == 0
+
+    def stretch(a: int, b: int, tabs: str) -> None:
+        tmp = rem.parent / f"frames_tmp_{a}"
+        cmd = [str(root / "remotion/node_modules/.bin/remotion"), "render", "FinalSubset", str(tmp), "--sequence", f"--image-format={fmt}",
                f"--frames={a}-{b}", f"--scale={scale}", *([f"--jpeg-quality={jpeg_q}"] if fmt == "jpeg" else []),
-               f"--concurrency={conc}", "--timeout=120000", f"--gl={GL}", f"--props={props}"]
-        print(f"[hybrid] Remotion frames {base + a}-{base + b} of {total or n}", flush=True)
+               f"--concurrency={tabs}", "--timeout=120000", f"--gl={GL}", f"--props={props}"]
         for attempt in (1, 2):
             shutil.rmtree(tmp, ignore_errors=True)
-            ok = subprocess.run(cmd, cwd=root / "remotion").returncode == 0
-            hw.kill_headless_chrome(root)
+            ok = draw(cmd, a)
             if ok:
                 break
             if attempt == 2:
@@ -198,6 +216,24 @@ def render_remotion(root: Path, rem: Path, idx: list[int], props: str, conc: str
         for f in tmp.glob(f"element-*.{fmt}"):
             f.rename(rem / f"{idx[int(f.stem.split('-')[1])]:06d}.{fmt}")
         shutil.rmtree(tmp, ignore_errors=True)
+
+    for a in range(lo, hi, chunk):
+        b = min(hi, a + chunk) - 1
+        if all(have(idx[i]) for i in (a, b)):
+            continue
+        # One browser paints one page at a time, so a long stretch is shared by a few of them. Each needs a while to
+        # reach full speed: short stretches stay with one.
+        k = max(1, min(BROWSERS, int(conc) // 2, (b + 1 - a) // 250))
+        cuts = [a + (b + 1 - a) * i // k for i in range(k + 1)]
+        tabs = str(max(1, -(-int(conc) // k)))
+        drawn.clear()
+        span = b + 1 - a
+        print(f"[hybrid] Remotion frames {base + a}-{base + b} of {total or n} ({k} browsers)", flush=True)
+        try:
+            with ThreadPoolExecutor(k) as ex:
+                list(ex.map(lambda i: stretch(cuts[i], cuts[i + 1] - 1, tabs), range(k)))
+        finally:
+            hw.kill_headless_chrome(root)
 
 
 def _css_saturate(img: np.ndarray, s: float) -> np.ndarray:
@@ -417,13 +453,17 @@ def graphics_key(root: Path, P: Path, motion: str, scale: str) -> str:
     With each frame's own signature (from `hybrid_plan.py`) it names a cached overlay frame."""
     h = hashlib.sha256(f"{scale}\n".encode())
     h.update(json.dumps(sorted((k, v) for k, v in os.environ.items() if k.startswith("REMOTION_"))).encode())
-    for f in sorted((root / "remotion/src").rglob("*.ts*")):
-        h.update(f.read_bytes())
+    # The code the frames are drawn with, bundled and minified: the live player, the shorts or a comment don't count.
+    h.update(subprocess.run([str(root / "remotion/node_modules/.bin/esbuild"), str(root / "remotion/src/FinalSubset.tsx"),
+                             "--bundle", "--minify", "--packages=external", "--format=esm", "--log-level=error"],
+                            capture_output=True, check=True).stdout)
+    h.update((root / "remotion/package.json").read_bytes())
     m = json.loads((P / motion).read_text()) if (P / motion).exists() else {}
-    h.update(json.dumps({k: v for k, v in m.items() if k not in ("items", "chapters")}, sort_keys=True).encode())
-    h.update(json.dumps([c.get("title") for c in m.get("chapters", [])]).encode())
+    # Sound is mixed apart, and each graphic and chapter title is in its frames' own signatures.
+    skip = ("items", "chapters", "sfx", "sfxVolume", "chapterSfx", "music", "endScreenSeconds")
+    h.update(json.dumps({k: v for k, v in m.items() if k not in skip}, sort_keys=True).encode())
     lay = json.loads((P / "layout.json").read_text()) if (P / "layout.json").exists() else {}
-    h.update(json.dumps({k: v for k, v in lay.items() if k not in ("brolls", "full")}, sort_keys=True).encode())
+    h.update(json.dumps({k: v for k, v in lay.items() if k not in ("brolls", "full", "audioClips")}, sort_keys=True).encode())
     return h.hexdigest()[:16]
 
 
@@ -450,12 +490,13 @@ def main() -> None:
     ap.add_argument("--concurrency", default="")
     ap.add_argument("--draft", action="store_true", help="720p draft from the cut media")
     ap.add_argument("--hd", action="store_true", help="1080p final from the full-quality cut files")
-    ap.add_argument("--chunk", type=int, default=2000)
+    ap.add_argument("--chunk", type=int, default=0, help="frames per step (default: 6000 for drafts, 3000 for finals)")
     ap.add_argument("--part", default="{}")
     ap.add_argument("--out", default="")
     ap.add_argument("--no-master", action="store_true")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
+    a.chunk = a.chunk or (6000 if a.draft else 3000)
 
     root = Path.cwd()
     P = root / "projects" / a.project / "out"

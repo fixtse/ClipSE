@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Config } from "@remotion/cli/config";
 
 Config.setRspack(true);
@@ -14,3 +16,21 @@ Config.setPublicDir("../projects");
 const gl = process.env.REMOTION_GL ?? "angle";
 const autoGl = existsSync("/dev/nvidiactl") ? "angle-egl" : "swangle";
 Config.setChromiumOpenGlRenderer((gl === "auto" ? autoGl : gl) as Parameters<typeof Config.setChromiumOpenGlRenderer>[0]);
+
+// Chrome only paints on the GPU when told to: without this flag the pages are rasterized on the CPU (98% of the render
+// time) even with a GPU renderer. Remotion has no option for it, so Chrome is started through a one-line script.
+const gpuChrome = (): string | null => {
+  if (gl !== "auto" && gl !== "angle-egl") return null;
+  if (!existsSync("/dev/nvidiactl")) return null;
+  const root = path.join(process.cwd(), "node_modules/.remotion/chrome-headless-shell");
+  if (!existsSync(root)) return null;
+  const chrome = readdirSync(root, { recursive: true, encoding: "utf8" }).find((f) => path.basename(f) === "chrome-headless-shell" && f.includes("linux64/"));
+  if (!chrome) return null;
+  const script = path.join(tmpdir(), `clipse-gpu-chrome-${process.pid}.sh`);
+  writeFileSync(script, `#!/bin/sh\nexec "${path.join(root, chrome)}" --enable-gpu-rasterization "$@"\n`);
+  chmodSync(script, 0o755);
+  process.on("exit", () => { try { unlinkSync(script); } catch { /* already gone */ } });
+  return script;
+};
+const chrome = gpuChrome();
+if (chrome) Config.setBrowserExecutable(chrome);

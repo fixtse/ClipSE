@@ -167,7 +167,7 @@ def _desc(raw: dict, f0: float, f1: float, extra=()) -> tuple[int, int, str]:
     _anchors({k: v for k, v in raw.items() if k not in ("from", "to", "sfx")}, start, inner)
     files: list[str] = []
     _files(raw, files)
-    body = json.dumps({k: v for k, v in raw.items() if k not in ("from", "to", "sfx")}, sort_keys=True)
+    body = json.dumps({k: v for k, v in raw.items() if k not in ("from", "to", "sfx", "note", "pinned")}, sort_keys=True)
     return start, end, hashlib.sha1(f"{body}|{inner}|{files}|{end - start}|{list(extra)}".encode()).hexdigest()
 
 
