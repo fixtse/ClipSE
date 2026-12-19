@@ -205,7 +205,10 @@ def render_remotion(root: Path, rem: Path, idx: list[int], props: str, conc: str
         tmp = rem.parent / f"frames_tmp_{a}"
         cmd = [str(root / "remotion/node_modules/.bin/remotion"), "render", "FinalSubset", str(tmp), "--sequence", f"--image-format={fmt}",
                f"--frames={a}-{b}", f"--scale={scale}", *([f"--jpeg-quality={jpeg_q}"] if fmt == "jpeg" else []),
-               f"--concurrency={tabs}", "--timeout=120000", f"--gl={GL}", f"--props={props}"]
+               f"--concurrency={tabs}", "--timeout=120000", f"--gl={GL}", f"--props={props}",
+               # Each browser's run bundles the project. Side by side they would write the same bundler cache, which
+               # makes the bundler crash ("Transaction already in progress"), so then none of them uses it.
+               *(["--bundle-cache=false"] if k > 1 else [])]
         for attempt in (1, 2):
             shutil.rmtree(tmp, ignore_errors=True)
             ok = draw(cmd, a)
