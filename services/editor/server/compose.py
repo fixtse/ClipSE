@@ -318,7 +318,9 @@ def _fields(anchors: Anchors, item: dict, kind: str, ctx: dict, warnings: list[s
             steps.append(entry)
         fields["steps"] = steps
     if kind == "member-credits":
-        names = [str(n).strip()[:40] for n in (ctx.get("members") or []) if str(n).strip()][:400]
+        hidden = fields.pop("hideNames", None)
+        hidden = {str(n).strip().casefold() for n in hidden} if isinstance(hidden, list) else set()
+        names = [n for n in (str(m).strip()[:40] for m in ctx.get("members") or []) if n and n.casefold() not in hidden][:400]
         if not names:
             warnings.append(f"{item.get('id')}: no member names (connect Fixtse in Settings), skipped")
             return None

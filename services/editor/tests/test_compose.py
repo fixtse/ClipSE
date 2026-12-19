@@ -244,3 +244,13 @@ def test_channel_branding_reaches_the_renderer():
     assert env["REMOTION_CHANNEL_NAME"] == "fixtSE"
     assert env["REMOTION_CHANNEL_LOGO"] == "vm-1/media/channel-logo.png"
     assert "REMOTION_CHANNEL_LOGO" not in theme_env({"channelLogo": "media/x.png"})
+
+
+def test_member_credits_leave_out_the_hidden_names(project):
+    from server.compose import compose
+    ws, _ = setup(project, list(range(31)))
+    plan = {"layout": {"mode": "full"}, "members": ["Ana", "Ken A.", "Bob G."],
+            "items": [{"id": "C1", "type": "member-credits", "from": {"w": 2}, "to": {"w": 20}, "hideNames": ["ken a."]}]}
+    compose(ws.dir, plan)
+    item = next(i for i in json.loads((ws.out / "motion.json").read_text())["items"] if i["id"] == "C1")
+    assert item["names"] == ["Ana", "Bob G."] and "hideNames" not in item
