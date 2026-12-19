@@ -22,7 +22,10 @@ export const calculateFinalSubsetMetadata: CalculateMetadataFunction<FinalSubset
   const frames = subset ? all.filter((_, k) => (subset === "overlay") === over.has(k)) : all;
   return {
     ...base,
-    durationInFrames: Math.max(1, frames.length),
+    // Remotion clamps every frame number to the composition's length, frozen ones included: a composition as short as
+    // its subset would draw the end screen's frozen last frame from the start of the video. The renderer asks for the
+    // subset's frames with --frames.
+    durationInFrames: Math.max(1, frames.length, base.durationInFrames ?? 1),
     props: { ...(base.props as FinalProps), frames, ...(subset === "overlay" ? { resolveLayer: "graphics" as const } : {}) },
   };
 };
