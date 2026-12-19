@@ -766,10 +766,13 @@ def stills(ctx: Context) -> dict[str, Any]:
     return {"files": [f"work/stills/t{k:02d}.png" for k in range(len(times))]}
 
 
+SUBTITLES_VERSION = 2  # raise it when `vcut subtitles` changes, so kept transcripts are made again
+
+
 def _rendered_words(ctx: Context, video: Path, script: str) -> list[dict]:
     """What is said in the final video itself, transcribed with Whisper. Kept until the video or the script changes."""
     stat = video.stat()
-    key = hashlib.sha256(f"{video.name}|{stat.st_size}|{stat.st_mtime_ns}|{script}".encode()).hexdigest()
+    key = hashlib.sha256(f"{SUBTITLES_VERSION}|{video.name}|{stat.st_size}|{stat.st_mtime_ns}|{script}".encode()).hexdigest()
     stamp, out = ctx.ws.dir / "work/transcript_render.txt", ctx.ws.dir / "out/transcript_render.json"
     if not (out.exists() and stamp.exists() and stamp.read_text() == key):
         stamp.unlink(missing_ok=True)

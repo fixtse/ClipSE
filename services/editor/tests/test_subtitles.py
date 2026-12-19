@@ -27,3 +27,14 @@ def test_srt_of_the_rendered_video_uses_its_own_times(tmp_path):
     from server.timeline import Timeline
     srt = Timeline(tmp_path).srt(rendered=[{"w": "Hello", "start": 12.5, "end": 13.0}, {"w": "there.", "start": 13.1, "end": 13.6}])
     assert srt == "1\n00:00:12,500 --> 00:00:13,850\nHello there.\n"
+
+
+def test_a_word_stretched_into_the_silence_after_it_gets_its_time_from_the_cut():
+    from vcut.subtitles import fix_times
+    cut = words("one two three four five six seven eight nine ten")
+    cut = [{**w, "start": w["start"] + (6 if i > 4 else 0), "end": w["end"] + (6 if i > 4 else 0)} for i, w in enumerate(cut)]
+    heard = [{**w, "start": w["start"] + 2, "end": w["end"] + 2} for w in cut]
+    heard[4]["end"] = heard[5]["start"]
+    fixed = fix_times(heard, cut)
+    assert abs(fixed[4]["end"] - (cut[4]["end"] + 2)) < 1e-6
+    assert fixed[5]["start"] == heard[5]["start"]

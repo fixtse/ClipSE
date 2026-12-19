@@ -9,6 +9,7 @@ import difflib
 import logging
 import re
 from pathlib import Path
+from statistics import median
 
 from . import audio, hw
 from .common import Project, load_editor_config, load_json, norm_token, save_json
@@ -16,6 +17,7 @@ from .common import Project, load_editor_config, load_json, norm_token, save_jso
 SR = 16000
 OUT = "transcript_render.json"
 SAME_WORD = 65  # letter similarity (0-100) from which a differing stretch is the same words spelled another way
+MAX_DRIFT = 0.25  # seconds a word may be away from its time in the cut
 MAX_STRETCH = 5  # words; a longer stretch that differs was said another way, not misspelled
 
 
@@ -88,9 +90,28 @@ def fix_spelling(heard: list[dict], known: list[dict], script: list[dict] | None
     return out
 
 
+def fix_times(heard: list[dict], cut: list[dict]) -> list[dict]:
+    """Alignment misplaces numbers and stretches a word into the silence after it. Where a word's time jumps away from
+    the cut's, next to words that agree, use the cut's (moved by the same offset: chapter cards insert seconds)."""
+    out = [dict(w) for w in heard]
+    pairs = [(m.a + q, m.b + q) for m in difflib.SequenceMatcher(None, _tokens(heard), _tokens(cut), autojunk=False).get_matching_blocks()
+             for q in range(m.size)]
+    offsets = [heard[i]["start"] - cut[j]["start"] for i, j in pairs]
+    for n, (i, j) in enumerate(pairs):
+        offset = median(offsets[max(0, n - 7):n + 8])
+        start, end = cut[j]["start"] + offset, cut[j]["end"] + offset
+        if abs(out[i]["start"] - start) > MAX_DRIFT or abs(out[i]["end"] - end) > MAX_DRIFT:
+            out[i].update(start=round(start, 3), end=round(end, 3))
+    for a, b in zip(out, out[1:]):  # words stay in order
+        b["start"] = max(b["start"], a["start"])
+        a["end"] = max(a["start"], min(a["end"], b["start"]))
+        b["end"] = max(b["end"], b["start"])
+    return out
+
+
 def correct(heard: list[dict], cut: list[dict], script: str = "", names: set[str] = frozenset()) -> list[dict]:
     lines = script_words(script)
-    words = fix_spelling(heard, lines, names=names)
+    words = fix_spelling(fix_times(heard, cut), lines, names=names)
     return fix_spelling(fix_spelling(words, cut, lines, names), lines, names=names)
 
 
