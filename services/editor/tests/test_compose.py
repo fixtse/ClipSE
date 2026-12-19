@@ -254,3 +254,29 @@ def test_member_credits_leave_out_the_hidden_names(project):
     compose(ws.dir, plan)
     item = next(i for i in json.loads((ws.out / "motion.json").read_text())["items"] if i["id"] == "C1")
     assert item["names"] == ["Ana", "Bob G."] and "hideNames" not in item
+
+
+def test_final_reuses_the_camera_cut_until_something_changes(project, monkeypatch):
+    import types
+    from server import steps
+    ws, _ = setup(project, list(range(31)))
+    ws.update(lambda s: s.update(inputs={})) if (ws.dir / "edit.json").exists() else (ws.dir / "edit.json").write_text('{"inputs": {}}')
+    runs = []
+
+    def run(argv, label, **_):
+        runs.append(label)
+        if "camera" in label:
+            (ws.out / "talking_cut.mp4").write_text(f"cut {len(runs)}")
+    ctx = types.SimpleNamespace(ws=ws, run=run, progress=lambda *_: None)
+    monkeypatch.setattr(steps, "vcut", lambda *_: [])
+    monkeypatch.setattr(steps, "state", lambda _ctx: {"inputs": {}})
+    steps._final_cut(ctx, True)
+    assert runs == ["Full-resolution camera", "Preview copies"]  # cut once, not once per resolution
+    steps._final_cut(ctx, True)
+    assert len(runs) == 2
+    steps._final_cut(ctx, False)  # another resolution
+    assert len(runs) == 3
+    edl = json.loads((ws.out / "edl.json").read_text())
+    (ws.out / "edl.json").write_text(json.dumps({**edl, "segments": edl["segments"][:-1]}))
+    steps._final_cut(ctx, False)  # another cut
+    assert len(runs) == 5

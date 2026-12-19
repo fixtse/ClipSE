@@ -577,6 +577,41 @@ def clip(ctx: Context) -> dict[str, Any]:
     return {"file": f"out/{name}", "fromS": a, "toS": b}
 
 
+def _final_cut_key(ws, height: str, color: object) -> str:
+    """Everything the full-resolution camera cut depends on, and the cut file itself (a rebuild replaces it)."""
+    import hashlib
+
+    def stat(path: Path) -> list:
+        return [path.stat().st_size, path.stat().st_mtime_ns] if path.exists() else []
+
+    talking = (ws.load().get("inputs") or {}).get("talking")
+    return hashlib.sha1(json.dumps([
+        height, color, (ws.json("out/edl.json", {}) or {}).get("segments") or [], str(talking),
+        stat(Path(talking)) if talking else [],
+        [stat(ws.work / n) for n in ("probe.json", "master.wav", "master_voice.wav", "cut_master.wav")],
+        stat(ws.out / "talking_cut.mp4"),
+    ], sort_keys=True).encode()).hexdigest()
+
+
+def _final_cut(ctx: Context, hd: bool) -> None:
+    """The camera cut at the final's resolution. One already made for this exact cut is kept: it takes minutes, and a
+    new file would also discard the frames an interrupted final had finished."""
+    height = "1080" if hd else "0"
+    stamp = ctx.ws.work / "final_cut.txt"
+    color = camera_color.stored((state(ctx).get("inputs") or {}).get("talking")) or {}
+    current = media_current(ctx.ws)
+    if current and stamp.exists() and stamp.read_text().strip() == _final_cut_key(ctx.ws, height, color):
+        return
+    stamp.unlink(missing_ok=True)
+    if current:
+        ctx.run(vcut(ctx, "render", ctx.ws.id, "--only", "talking", "--talking-height", height), "Full-resolution camera")
+    else:  # the screen cut and preview copies follow the latest cut too
+        ctx.run(vcut(ctx, "render", ctx.ws.id, "--talking-height", height), "Full-resolution camera")
+        ctx.run(vcut(ctx, "proxy", ctx.ws.id), "Preview copies")
+        _mark_media(ctx)
+    atomic_write(stamp, _final_cut_key(ctx.ws, height, color))
+
+
 def final(ctx: Context) -> dict[str, Any]:
     st = state(ctx)
     require(ctx, "out/edl.json", "Build the cut first")
@@ -587,9 +622,7 @@ def final(ctx: Context) -> dict[str, Any]:
     composed = compose_current(ctx, plan, build_music=True)
     _render_env(ctx)
     ctx.progress(0.05, "Re-cutting the camera at full resolution")
-    _ensure_cut_media(ctx)  # the screen cut and preview copies follow the latest cut too
-    ctx.run(vcut(ctx, "render", ctx.ws.id, "--only", "talking", "--talking-height", "1080" if hd else "0"),
-            "Full-resolution camera")
+    _final_cut(ctx, hd)
     layout = ctx.ws.json("out/layout.json", {})
     name = f"{ctx.ws.id}_final_{'1080p' if hd else '4k'}.mp4"
     ctx.progress(0.2, f"Rendering the {label} master")
