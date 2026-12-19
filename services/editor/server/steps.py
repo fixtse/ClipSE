@@ -1,6 +1,7 @@
 """Engine steps run by the job runner. Each wraps the same `vcut` commands and tools the upstream skills run."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -633,7 +634,7 @@ def final(ctx: Context) -> dict[str, Any]:
         ctx.run([ctx.settings.python, "pipeline/tools/hybrid_render.py", ctx.ws.id, "--out", name,
                  *(["--hd"] if hd else [])], f"{label} master", on_line=_hybrid_progress(0.2, 0.98))
     return {"file": f"out/{name}", "resolution": "1080p" if hd else "2160p", "warnings": composed["warnings"],
-            "durationS": composed["durationS"]}
+            "durationS": composed["durationS"], "chapters": Timeline(ctx.ws.dir).chapters()}
 
 
 # ---------------------------------------------------------------- editable Resolve timeline
@@ -765,6 +766,22 @@ def stills(ctx: Context) -> dict[str, Any]:
     return {"files": [f"work/stills/t{k:02d}.png" for k in range(len(times))]}
 
 
+def _rendered_words(ctx: Context, video: Path, script: str) -> list[dict]:
+    """What is said in the final video itself, transcribed with Whisper. Kept until the video or the script changes."""
+    stat = video.stat()
+    key = hashlib.sha256(f"{video.name}|{stat.st_size}|{stat.st_mtime_ns}|{script}".encode()).hexdigest()
+    stamp, out = ctx.ws.dir / "work/transcript_render.txt", ctx.ws.dir / "out/transcript_render.json"
+    if not (out.exists() and stamp.exists() and stamp.read_text() == key):
+        stamp.unlink(missing_ok=True)
+        text = ctx.ws.dir / "work/script.txt"
+        atomic_write(text, script)
+        ctx.progress(0.1, "Transcribing the final video for the subtitles")
+        ctx.run(vcut(ctx, "subtitles", ctx.ws.id, "--src", str(video), "--script", str(text),
+                     "--language", state(ctx).get("language") or "en"), "Transcribe the final video")
+        atomic_write(stamp, key)
+    return json.loads(out.read_text())["words"]
+
+
 # ---------------------------------------------------------------- export next to the client's project
 def export(ctx: Context) -> dict[str, Any]:
     o = ctx.job.options
@@ -792,11 +809,14 @@ def export(ctx: Context) -> dict[str, Any]:
         tmp.replace(target)
         return str(target)
 
-    ctx.progress(0.1, "Copying the final video")
-    video = place(src, f"{base}.mp4")
     tl = Timeline(ctx.ws.dir)
-    srt = place(None, f"{base}.srt", tl.srt())
-    chapters = tl.chapters(str(o.get("intro") or "Intro"))
+    subtitles = tl.srt(rendered=_rendered_words(ctx, src, str(o.get("script") or "")))
+    ctx.progress(0.8, "Copying the final video")
+    video = place(src, f"{base}.mp4")
+    srt = place(None, f"{base}.srt", subtitles)
+    # The chapters the video was rendered with: the plan may have changed since.
+    chapters = final_rec.get("chapters") or tl.chapters()
+    final_s = float(final_rec.get("durationS") or tl.final_s)
     chapter_txt = "\n".join(
         f"{int(c['startSeconds']) // 60}:{int(c['startSeconds']) % 60:02d} {c['title']}" for c in chapters
     ) + "\n"
@@ -808,8 +828,8 @@ def export(ctx: Context) -> dict[str, Any]:
                            "path": place(ctx.ws.dir / rec["file"], f"{base}.short-{sid}.mp4")})
     return {
         "video": video, "srt": srt, "chapters": chapters, "chaptersFile": chapters_file,
-        "chapterProblems": youtube_chapter_problems(chapters, tl.final_s) if len(chapters) > 1 else [],
-        "language": st.get("language") or "en", "shorts": shorts, "durationS": round(tl.final_s, 2),
+        "chapterProblems": youtube_chapter_problems(chapters, final_s) if len(chapters) > 1 else [],
+        "language": st.get("language") or "en", "shorts": shorts, "durationS": round(final_s, 2),
     }
 
 

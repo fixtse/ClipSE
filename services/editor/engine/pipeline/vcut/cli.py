@@ -272,6 +272,12 @@ def cmd_qa(p: Project, args) -> None:
     qa(p, src=args.src, model_name=args.model, diff=not args.no_diff, language=args.language)
 
 
+def cmd_subtitles(p: Project, args) -> None:
+    from .subtitles import subtitles
+    subtitles(p, Path(args.src), model_name=args.model, language=args.language,
+              script=Path(args.script) if args.script else None)
+
+
 def cmd_export(p: Project, args) -> None:
     from .housekeeping import export
     export(p, src=args.src, dest_dir=args.dest)
@@ -379,6 +385,12 @@ def main() -> None:
     sp.add_argument("--model", default="large-v3")
     sp.add_argument("--language", default=None)
     sp.add_argument("--no-diff", action="store_true")
+
+    sp = add("subtitles", cmd_subtitles, "transcribe the rendered final video -> out/transcript_render.json")
+    sp.add_argument("--src", required=True, help="the rendered video")
+    sp.add_argument("--script", help="text file with the spoken script, to spell names right")
+    sp.add_argument("--model", default="large-v3")
+    sp.add_argument("--language", default=None)
 
     sp = add("export", cmd_export, "copy final (+ chapters/description) into export/ next to originals")
     sp.add_argument("--src", help="file to export (default out/<name>_final_4k.mp4)")

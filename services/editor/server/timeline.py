@@ -69,7 +69,10 @@ class Timeline:
                 cur = []
         return out
 
-    def srt(self, max_chars: int = 42, max_lines: int = 2, max_s: float = 6.0) -> str:
+    def srt(self, max_chars: int = 42, max_lines: int = 2, max_s: float = 6.0, rendered: list[dict] | None = None) -> str:
+        """Subtitles of the final video, from the cut's words or from `rendered`: words already timed on that video."""
+        source = self.words if rendered is None else rendered
+        shift = self.shift if rendered is None else float
         cues: list[tuple[float, float, str]] = []
         cur: list[dict] = []
 
@@ -85,16 +88,16 @@ class Timeline:
                 else:
                     line = cand
             lines.append(line)
-            cues.append((self.shift(cur[0]["start"]), self.shift(cur[-1]["end"]), "\n".join(lines)))
+            cues.append((shift(cur[0]["start"]), shift(cur[-1]["end"]), "\n".join(lines)))
             cur.clear()
 
-        for i, w in enumerate(self.words):
+        for i, w in enumerate(source):
             if cur:
                 text = " ".join(x["w"] for x in cur + [w])
                 too_long = len(text) > max_chars * max_lines or w["end"] - cur[0]["start"] > max_s
                 gap = w["start"] - cur[-1]["end"] > 0.6
                 # A chapter card between the two words always splits the cue.
-                card = self.shift(w["start"]) - self.shift(cur[-1]["end"]) > (w["start"] - cur[-1]["end"]) + 1e-6
+                card = shift(w["start"]) - shift(cur[-1]["end"]) > (w["start"] - cur[-1]["end"]) + 1e-6
                 if too_long or gap or card:
                     flush()
             cur.append(w)
